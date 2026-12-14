@@ -1,0 +1,613 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! One signed-in account: logging in (master password, two-step login, new-device codes, API key),
+//! locking and unlocking (master password, a key from the PIN or the fingerprint), syncing, and
+//! every change to the vault (items, folders, collections, attachments, Sends), each encrypted on
+//! the phone before it's sent.
+//!
+//! What has to survive a restart goes through [`Store`]: the account (its keys are still encrypted
+//! with the master key), the tokens and the last sync (still encrypted with the vault's keys). The
+//! app seals all three again with a key from the keyring before writing them.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, RwLock};
+
+use anyhow::{Context, anyhow, bail};
+use reqwest::Method;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use zeroize::Zeroizing;
+
+use super::api::{self, Api, Login, LoginOk, Tokens, Urls, field, field_str};
+use super::crypto::{self, EncString, Kdf, SymKey};
+use super::model::{self, Item, Keys, Vault};
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Account {
+    /// "us", "eu" or "self".
+    pub region: String,
+    pub base: String,
+    pub urls: Urls,
+    pub email: String,
+    pub name: String,
+    pub user_id: String,
+    pub kdf: Option<Kdf>,
+    /// The master password salt when the server keeps one apart from the e-mail.
+    pub salt: Option<String>,
+    /// The user key, encrypted with the stretched master key.
+    pub protected_key: String,
+    /// The RSA private key, encrypted with the user key.
+    pub private_key: Option<String>,
+    pub device_id: String,
+    pub premium: bool,
+    /// Unix seconds of the last successful sync.
+    pub last_sync: i64,
+}
+
+impl Account {
+    pub fn salt(&self) -> String {
+        self.salt.clone().unwrap_or_else(|| self.email.trim().to_lowercase())
+    }
+    pub fn kdf(&self) -> Kdf {
+        self.kdf.unwrap_or(Kdf::Pbkdf2 { iterations: 600_000 })
+    }
+}
+
+/// Where the account, the tokens and the cache are kept (sealed by the app).
+pub trait Store: Send + Sync {
+    fn save_account(&self, a: &Account);
+    fn save_tokens(&self, t: &Tokens);
+    fn save_cache(&self, v: &Value);
+}
+
+/// Waiting between the master password and the server's yes: what the next try needs.
+pub struct Pending {
+    pub api: Api,
+    pub region: String,
+    pub base: String,
+    pub email: String,
+    pub kdf: Kdf,
+    pub salt: Option<String>,
+    pub master_key: Zeroizing<[u8; 32]>,
+    pub hash: Zeroizing<String>,
+}
+
+impl Pending {
+    /// Asks the server for the account's KDF, then derives the master key (slow: Tokio's blocking pool).
+    pub async fn start(region: &str, base: &str, device_id: &str, device_name: &str, email: &str, password: Zeroizing<String>) -> anyhow::Result<Pending> {
+        let urls = Urls::new(region, base)?;
+        let api = Api::new(urls, device_id, device_name);
+        let (kdf, salt) = api.prelogin(email).await?;
+        kdf.check().map_err(|e| anyhow!("{e}"))?;
+        let s = salt.clone().unwrap_or_else(|| email.trim().to_lowercase());
+        let (mk, hash) = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+            let mk = kdf.derive(password.as_bytes(), s.as_bytes()).map_err(|e| anyhow!("{e}"))?;
+            let hash = Zeroizing::new(crypto::master_password_hash(&mk, &password, 1));
+            Ok((mk, hash))
+        })
+        .await??;
+        Ok(Pending { api, region: region.into(), base: base.into(), email: email.trim().into(), kdf, salt, master_key: mk, hash })
+    }
+
+    pub async fn login(&self, two_factor: Option<(i32, String, bool)>, new_device_otp: Option<String>) -> anyhow::Result<Login> {
+        self.api.login_password(&self.email, &self.hash, two_factor, new_device_otp).await
+    }
+
+    pub async fn send_email_code(&self) -> anyhow::Result<()> {
+        self.api.send_email_code(&self.email, &self.hash).await
+    }
+
+    pub async fn resend_new_device_code(&self) -> anyhow::Result<()> {
+        self.api.resend_new_device_code(&self.email, &self.hash).await
+    }
+}
+
+pub struct Session {
+    pub api: Api,
+    account: Mutex<Account>,
+    keys: RwLock<Option<Arc<Keys>>>,
+    raw: Mutex<Value>,
+    store: Arc<dyn Store>,
+}
+
+fn decrypt_org_keys(raw: &Value, user: &SymKey, private_key: Option<&str>) -> HashMap<String, SymKey> {
+    let mut orgs = HashMap::new();
+    let Some(pk) = private_key.and_then(|p| crypto::dec_bytes(p, user).ok()).and_then(|der| crypto::private_key(&der).ok()) else { return orgs };
+    let profile = field(raw, "profile").cloned().unwrap_or(Value::Null);
+    if let Some(list) = field(&profile, "organizations").and_then(|o| o.as_array()) {
+        for o in list {
+            let (Some(id), Some(k)) = (field_str(o, "id"), field_str(o, "key")) else { continue };
+            if let Some(key) = EncString::parse(&k).ok().and_then(|e| e.decrypt_rsa(&pk).ok()).and_then(|b| SymKey::from_bytes(&b).ok()) {
+                orgs.insert(id, key);
+            }
+        }
+    }
+    orgs
+}
+
+impl Session {
+    /// A session for a saved account (locked until one of the unlock methods succeeds).
+    pub fn resume(account: Account, tokens: Tokens, cache: Value, store: Arc<dyn Store>, device_name: &str) -> Session {
+        let api = Api::new(account.urls.clone(), &account.device_id, device_name);
+        api.set_tokens(tokens);
+        let s2 = store.clone();
+        api.on_tokens(move |t| s2.save_tokens(t));
+        Session { api, account: Mutex::new(account), keys: RwLock::new(None), raw: Mutex::new(cache), store }
+    }
+
+    /// Finishes a password login: decrypts the user key with the master key and keeps the account.
+    pub fn from_login(p: Pending, ok: LoginOk, store: Arc<dyn Store>) -> anyhow::Result<Session> {
+        let protected = ok.key.clone().ok_or_else(|| anyhow!("the server sent no account key (is this an SSO or key-connector account?)"))?;
+        let user = crypto::decrypt_user_key(&p.master_key, &protected).map_err(|e| anyhow!("{e}"))?;
+        let account = Account {
+            region: p.region.clone(),
+            base: p.base.clone(),
+            urls: p.api.urls.clone(),
+            email: p.email.clone(),
+            kdf: Some(ok.kdf.unwrap_or(p.kdf)),
+            salt: p.salt.clone(),
+            protected_key: protected,
+            private_key: ok.private_key.clone(),
+            device_id: p.api.device_id.clone(),
+            ..Default::default()
+        };
+        store.save_account(&account);
+        store.save_tokens(&ok.tokens);
+        let s2 = store.clone();
+        p.api.on_tokens(move |t| s2.save_tokens(t));
+        let s = Session { api: p.api, account: Mutex::new(account), keys: RwLock::new(Some(Arc::new(Keys { user, orgs: HashMap::new() }))), raw: Mutex::new(Value::Null), store };
+        Ok(s)
+    }
+
+    /// Logs in with a personal API key; the master password still decrypts the vault.
+    pub async fn from_api_key(region: &str, base: &str, device_id: &str, device_name: &str, client_id: &str, secret: &str, password: Zeroizing<String>, store: Arc<dyn Store>) -> anyhow::Result<Session> {
+        let urls = Urls::new(region, base)?;
+        let api = Api::new(urls, device_id, device_name);
+        let ok = match api.login_api_key(client_id, secret).await? {
+            Login::Ok(ok) => ok,
+            _ => bail!("the server asked for more than the API key"),
+        };
+        let sync = api.sync().await?;
+        let profile = field(&sync, "profile").cloned().unwrap_or(Value::Null);
+        let email = field_str(&profile, "email").ok_or_else(|| anyhow!("no e-mail address in the profile"))?;
+        let (kdf, salt) = match ok.kdf {
+            Some(k) => (k, None),
+            None => api.prelogin(&email).await?,
+        };
+        let protected = ok.key.clone().or_else(|| field_str(&profile, "key")).ok_or_else(|| anyhow!("the server sent no account key"))?;
+        let s = salt.clone().unwrap_or_else(|| email.trim().to_lowercase());
+        let p2 = protected.clone();
+        let user = tokio::task::spawn_blocking(move || -> anyhow::Result<SymKey> {
+            let mk = kdf.derive(password.as_bytes(), s.as_bytes()).map_err(|e| anyhow!("{e}"))?;
+            crypto::decrypt_user_key(&mk, &p2).map_err(|_| anyhow!("wrong master password"))
+        })
+        .await??;
+        let account = Account { region: region.into(), base: base.into(), urls: api.urls.clone(), email, kdf: Some(kdf), salt, protected_key: protected, private_key: ok.private_key.clone().or_else(|| field_str(&profile, "privateKey")), device_id: device_id.into(), ..Default::default() };
+        store.save_account(&account);
+        store.save_tokens(&ok.tokens);
+        let s2 = store.clone();
+        api.on_tokens(move |t| s2.save_tokens(t));
+        let session = Session { api, account: Mutex::new(account), keys: RwLock::new(Some(Arc::new(Keys { user, orgs: HashMap::new() }))), raw: Mutex::new(Value::Null), store };
+        session.apply_sync(sync)?;
+        Ok(session)
+    }
+
+    pub fn account(&self) -> Account {
+        self.account.lock().map(|a| a.clone()).unwrap_or_default()
+    }
+
+    pub fn keys(&self) -> Option<Arc<Keys>> {
+        self.keys.read().ok().and_then(|k| k.clone())
+    }
+
+    pub fn unlocked(&self) -> bool {
+        self.keys().is_some()
+    }
+
+    /// Forgets the keys (the decrypted vault is the UI's to drop).
+    pub fn lock(&self) {
+        if let Ok(mut k) = self.keys.write() {
+            *k = None;
+        }
+    }
+
+    /// The user key, for wrapping it with a PIN or the fingerprint key.
+    pub fn user_key(&self) -> Option<SymKey> {
+        self.keys().map(|k| k.user.clone())
+    }
+
+    fn set_user_key(&self, user: SymKey) {
+        let raw = self.raw.lock().map(|r| r.clone()).unwrap_or(Value::Null);
+        let pk = self.account().private_key;
+        let orgs = decrypt_org_keys(&raw, &user, pk.as_deref());
+        if let Ok(mut k) = self.keys.write() {
+            *k = Some(Arc::new(Keys { user, orgs }));
+        }
+    }
+
+    /// The master key and the user key from the master password (slow; any thread).
+    pub fn check_password(&self, password: &str) -> anyhow::Result<SymKey> {
+        let a = self.account();
+        let mk = a.kdf().derive(password.as_bytes(), a.salt().as_bytes()).map_err(|e| anyhow!("{e}"))?;
+        crypto::decrypt_user_key(&mk, &a.protected_key).map_err(|_| anyhow!("wrong master password"))
+    }
+
+    /// Unlocks with the master password (slow; call from a blocking task).
+    pub fn unlock_with_password(&self, password: &str) -> anyhow::Result<()> {
+        let user = self.check_password(password)?;
+        self.set_user_key(user);
+        Ok(())
+    }
+
+    /// Unlocks with a user key unwrapped by a PIN or the fingerprint. The key must open the account's
+    /// own encrypted private key (or user key check), so a stale key after a key rotation is refused.
+    pub fn unlock_with_key(&self, user: SymKey) -> anyhow::Result<()> {
+        let a = self.account();
+        if let Some(pk) = a.private_key.as_deref() {
+            crypto::dec_bytes(pk, &user).map_err(|_| anyhow!("this key no longer opens the vault: use the master password"))?;
+        }
+        self.set_user_key(user);
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------------------- sync
+
+    pub async fn sync(&self) -> anyhow::Result<()> {
+        let v = self.api.sync().await?;
+        self.apply_sync(v)
+    }
+
+    fn apply_sync(&self, v: Value) -> anyhow::Result<()> {
+        if field(&v, "ciphers").is_none() && field(&v, "profile").is_none() {
+            bail!("the server's answer isn't a vault");
+        }
+        let profile = field(&v, "profile").cloned().unwrap_or(Value::Null);
+        {
+            let mut a = self.account.lock().map_err(|_| anyhow!("lock"))?;
+            if let Some(e) = field_str(&profile, "email") {
+                a.email = e;
+            }
+            a.name = field_str(&profile, "name").unwrap_or_default();
+            a.user_id = field_str(&profile, "id").unwrap_or_default();
+            a.premium = field(&profile, "premium").and_then(|p| p.as_bool()).unwrap_or(false) || field(&profile, "premiumFromOrganization").and_then(|p| p.as_bool()).unwrap_or(false);
+            if let Some(k) = field_str(&profile, "key") {
+                a.protected_key = k;
+            }
+            if let Some(pk) = field_str(&profile, "privateKey") {
+                a.private_key = Some(pk);
+            }
+            a.last_sync = api::now();
+            self.store.save_account(&a);
+        }
+        self.store.save_cache(&v);
+        if let Ok(mut r) = self.raw.lock() {
+            *r = v;
+        }
+        if let Some(user) = self.user_key() {
+            self.set_user_key(user);
+        }
+        Ok(())
+    }
+
+    /// Everything decrypted (CPU work: call from a blocking task for big vaults).
+    pub fn vault(&self) -> anyhow::Result<Vault> {
+        let keys = self.keys().ok_or_else(|| anyhow!("locked"))?;
+        let raw = self.raw.lock().map(|r| r.clone()).unwrap_or(Value::Null);
+        let a = self.account();
+        let mut v = Vault { email: a.email.clone(), name: a.name.clone(), premium: a.premium, ..Default::default() };
+        let arr = |k: &str| field(&raw, k).and_then(|x| x.as_array()).cloned().unwrap_or_default();
+        for c in arr("ciphers") {
+            v.items.push(model::decrypt_item(&c, &keys));
+        }
+        v.items.sort_by_key(|a| a.name.to_lowercase());
+        for f in arr("folders") {
+            let name = field_str(&f, "name").and_then(|n| crypto::dec(&n, &keys.user).ok()).unwrap_or_default();
+            v.folders.push(model::Folder { id: field_str(&f, "id").unwrap_or_default(), name });
+        }
+        v.folders.sort_by_key(|a| a.name.to_lowercase());
+        let profile = field(&raw, "profile").cloned().unwrap_or(Value::Null);
+        if let Some(list) = field(&profile, "organizations").and_then(|o| o.as_array()) {
+            for o in list {
+                v.orgs.push(model::Organization { id: field_str(o, "id").unwrap_or_default(), name: field_str(o, "name").unwrap_or_default(), enabled: field(o, "enabled").and_then(|e| e.as_bool()).unwrap_or(true) });
+            }
+        }
+        for c in arr("collections") {
+            let org = field_str(&c, "organizationId").unwrap_or_default();
+            let name = keys.orgs.get(&org).and_then(|k| field_str(&c, "name").and_then(|n| crypto::dec(&n, k).ok())).unwrap_or_default();
+            v.collections.push(model::Collection {
+                id: field_str(&c, "id").unwrap_or_default(),
+                org_id: org,
+                name,
+                read_only: field(&c, "readOnly").and_then(|x| x.as_bool()).unwrap_or(false),
+                hide_passwords: field(&c, "hidePasswords").and_then(|x| x.as_bool()).unwrap_or(false),
+            });
+        }
+        v.collections.sort_by_key(|a| a.name.to_lowercase());
+        for s in arr("sends") {
+            v.sends.push(model::decrypt_send(&s, &keys.user));
+        }
+        v.sends.sort_by_key(|a| a.name.to_lowercase());
+        Ok(v)
+    }
+
+    fn update_raw(&self, list: &str, id: &str, new: Option<Value>) {
+        let Ok(mut r) = self.raw.lock() else { return };
+        if !r.is_object() {
+            *r = json!({});
+        }
+        let key = r.as_object().and_then(|o| o.keys().find(|k| k.eq_ignore_ascii_case(list)).cloned()).unwrap_or_else(|| list.to_string());
+        let arr = r.as_object_mut().map(|o| o.entry(key).or_insert_with(|| json!([])));
+        let Some(Value::Array(arr)) = arr else { return };
+        arr.retain(|x| field_str(x, "id").as_deref() != Some(id));
+        if let Some(n) = new {
+            arr.push(n);
+        }
+        self.store.save_cache(&r);
+    }
+
+    fn raw_item(&self, id: &str) -> Option<Value> {
+        let r = self.raw.lock().ok()?;
+        field(&r, "ciphers")?.as_array()?.iter().find(|c| field_str(c, "id").as_deref() == Some(id)).cloned()
+    }
+
+    fn decrypt_one(&self, raw: &Value) -> anyhow::Result<Item> {
+        let keys = self.keys().ok_or_else(|| anyhow!("locked"))?;
+        Ok(model::decrypt_item(raw, &keys))
+    }
+
+    // ------------------------------------------------------------------------------- items
+
+    /// Creates or updates an item. New organisation items need at least one collection.
+    pub async fn save_item(&self, item: &Item, collections: &[String]) -> anyhow::Result<Item> {
+        let keys = self.keys().ok_or_else(|| anyhow!("locked"))?;
+        let mut body = model::encrypt_item(item, &keys).map_err(|e| anyhow!("{e}"))?;
+        // Newer servers check whose keys encrypted it (Vaultwarden requires the field).
+        let uid = self.account().user_id;
+        if !uid.is_empty() {
+            body["encryptedFor"] = json!(uid);
+        }
+        let res = if item.id.is_empty() {
+            if item.org_id.as_deref().is_some_and(|o| !o.is_empty()) {
+                if collections.is_empty() {
+                    bail!("pick at least one collection");
+                }
+                self.api.call(Method::POST, "/ciphers/create", Some(json!({ "cipher": body, "collectionIds": collections }))).await?
+            } else {
+                self.api.call(Method::POST, "/ciphers", Some(body)).await?
+            }
+        } else {
+            self.api.call(Method::PUT, &format!("/ciphers/{}", item.id), Some(body)).await?
+        };
+        let id = field_str(&res, "id").ok_or_else(|| anyhow!("the server didn't return the item"))?;
+        self.update_raw("ciphers", &id, Some(res.clone()));
+        self.decrypt_one(&res)
+    }
+
+    pub async fn set_collections(&self, id: &str, collections: &[String]) -> anyhow::Result<()> {
+        let res = self.api.call(Method::PUT, &format!("/ciphers/{id}/collections_v2"), Some(json!({ "collectionIds": collections }))).await?;
+        match field(&res, "cipher") {
+            Some(c) if c.is_object() => self.update_raw("ciphers", id, Some(c.clone())),
+            _ => self.update_raw("ciphers", id, None),
+        }
+        Ok(())
+    }
+
+    /// To the trash (kept 30 days by the server).
+    pub async fn trash(&self, id: &str) -> anyhow::Result<()> {
+        self.api.call(Method::PUT, &format!("/ciphers/{id}/delete"), None).await?;
+        if let Some(mut c) = self.raw_item(id) {
+            c["deletedDate"] = json!(api::iso_now());
+            self.update_raw("ciphers", id, Some(c));
+        }
+        Ok(())
+    }
+
+    pub async fn restore(&self, id: &str) -> anyhow::Result<()> {
+        let res = self.api.call(Method::PUT, &format!("/ciphers/{id}/restore"), None).await?;
+        if res.is_object() {
+            self.update_raw("ciphers", id, Some(res));
+        } else if let Some(mut c) = self.raw_item(id) {
+            c["deletedDate"] = Value::Null;
+            self.update_raw("ciphers", id, Some(c));
+        }
+        Ok(())
+    }
+
+    pub async fn delete_forever(&self, id: &str) -> anyhow::Result<()> {
+        self.api.call(Method::DELETE, &format!("/ciphers/{id}"), None).await?;
+        self.update_raw("ciphers", id, None);
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------------------- folders
+
+    pub async fn save_folder(&self, id: Option<&str>, name: &str) -> anyhow::Result<()> {
+        let keys = self.keys().ok_or_else(|| anyhow!("locked"))?;
+        let body = json!({ "name": crypto::enc(name.trim(), &keys.user) });
+        let res = match id {
+            Some(id) => self.api.call(Method::PUT, &format!("/folders/{id}"), Some(body)).await?,
+            None => self.api.call(Method::POST, "/folders", Some(body)).await?,
+        };
+        let fid = field_str(&res, "id").ok_or_else(|| anyhow!("the server didn't return the folder"))?;
+        self.update_raw("folders", &fid, Some(res));
+        Ok(())
+    }
+
+    pub async fn delete_folder(&self, id: &str) -> anyhow::Result<()> {
+        self.api.call(Method::DELETE, &format!("/folders/{id}"), None).await?;
+        self.update_raw("folders", id, None);
+        // Its items move to "No folder" on the server; do the same here.
+        let ids: Vec<Value> = {
+            let r = self.raw.lock().map_err(|_| anyhow!("lock"))?;
+            field(&r, "ciphers").and_then(|c| c.as_array()).map(|a| a.iter().filter(|c| field_str(c, "folderId").as_deref() == Some(id)).cloned().collect()).unwrap_or_default()
+        };
+        for mut c in ids {
+            c["folderId"] = Value::Null;
+            if let Some(cid) = field_str(&c, "id") {
+                self.update_raw("ciphers", &cid, Some(c));
+            }
+        }
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------------------- attachments
+
+    fn attachment_key(&self, item_raw: &Value, enc_key: &str) -> anyhow::Result<SymKey> {
+        let keys = self.keys().ok_or_else(|| anyhow!("locked"))?;
+        let ik = model::item_key(item_raw, &keys).map_err(|e| anyhow!("{e}"))?;
+        if enc_key.is_empty() {
+            return Ok(ik);
+        }
+        SymKey::from_bytes(&crypto::dec_bytes(enc_key, &ik).map_err(|e| anyhow!("{e}"))?).map_err(|e| anyhow!("{e}"))
+    }
+
+    /// Downloads and decrypts an attachment.
+    pub async fn download_attachment(&self, item_id: &str, attachment_id: &str) -> anyhow::Result<Zeroizing<Vec<u8>>> {
+        let raw = self.raw_item(item_id).ok_or_else(|| anyhow!("item not found"))?;
+        let meta = self.api.call(Method::GET, &format!("/ciphers/{item_id}/attachment/{attachment_id}"), None).await?;
+        let url = field_str(&meta, "url").ok_or_else(|| anyhow!("no download address"))?;
+        let enc_key = field_str(&meta, "key").unwrap_or_default();
+        let key = self.attachment_key(&raw, &enc_key)?;
+        let data = self.api.download(&url).await?;
+        let plain = tokio::task::spawn_blocking(move || crypto::decrypt_buffer(&data, &key)).await?.map_err(|e| anyhow!("{e}"))?;
+        Ok(plain)
+    }
+
+    pub async fn upload_attachment(&self, item_id: &str, file_name: &str, data: Vec<u8>) -> anyhow::Result<()> {
+        let raw = self.raw_item(item_id).ok_or_else(|| anyhow!("item not found"))?;
+        let keys = self.keys().ok_or_else(|| anyhow!("locked"))?;
+        let ik = model::item_key(&raw, &keys).map_err(|e| anyhow!("{e}"))?;
+        let ak = SymKey::generate();
+        let enc_key = EncString::encrypt(&ak.to_bytes(), &ik).to_string();
+        let enc_name = crypto::enc(file_name, &ik);
+        let ak2 = ak.clone();
+        let body = tokio::task::spawn_blocking(move || crypto::encrypt_buffer(&data, &ak2)).await?;
+        let res = self.api.call(Method::POST, &format!("/ciphers/{item_id}/attachment/v2"), Some(json!({ "key": enc_key, "fileName": enc_name, "fileSize": body.len(), "adminRequest": false }))).await?;
+        let att_id = field_str(&res, "attachmentId").ok_or_else(|| anyhow!("the server didn't accept the attachment"))?;
+        let url = field_str(&res, "url").unwrap_or_default();
+        if api::field_i64(&res, "fileUploadType").unwrap_or(0) == 1 {
+            self.api.upload_azure(&url, body).await?;
+        } else {
+            self.api.upload(&format!("/ciphers/{item_id}/attachment/{att_id}"), &enc_name, body).await?;
+        }
+        if let Some(c) = field(&res, "cipherResponse").filter(|c| c.is_object()) {
+            self.update_raw("ciphers", item_id, Some(c.clone()));
+        }
+        // The answer may predate the upload: fetch the item again.
+        if let Ok(c) = self.api.call(Method::GET, &format!("/ciphers/{item_id}"), None).await {
+            if c.is_object() {
+                self.update_raw("ciphers", item_id, Some(c));
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn delete_attachment(&self, item_id: &str, attachment_id: &str) -> anyhow::Result<()> {
+        self.api.call(Method::DELETE, &format!("/ciphers/{item_id}/attachment/{attachment_id}"), None).await?;
+        if let Ok(c) = self.api.call(Method::GET, &format!("/ciphers/{item_id}"), None).await {
+            if c.is_object() {
+                self.update_raw("ciphers", item_id, Some(c));
+            }
+        }
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------------------- Send
+
+    /// The link to share: the start for this server, the access id and the key (base64url).
+    pub fn send_link(&self, s: &model::Send) -> String {
+        format!("{}{}/{}", self.account().urls.send, s.access_id, crypto::b64url(&s.secret))
+    }
+
+    /// Creates or edits a Send. `file`: (name, contents) for a new file Send. `password`: Some("") keeps
+    /// the existing one, Some(x) sets x, None removes it.
+    pub async fn save_send(&self, s: &model::Send, file: Option<(String, Vec<u8>)>, password: Option<&str>) -> anyhow::Result<model::Send> {
+        let keys = self.keys().ok_or_else(|| anyhow!("locked"))?;
+        let secret: Vec<u8> = if s.secret.len() == 16 { s.secret.clone() } else { crypto::random_bytes::<16>().to_vec() };
+        let key = SymKey::shareable(&secret, "send", Some("send"));
+        let opt = |v: &str| if v.is_empty() { Value::Null } else { Value::String(crypto::enc(v, &key)) };
+        let pw = match password {
+            Some("") if s.has_password => Value::Null,
+            Some(p) if !p.is_empty() => Value::String(crypto::send_password_hash(p, &secret)),
+            _ => Value::Null,
+        };
+        let keep_pw = password == Some("") && s.has_password;
+        let auth = if keep_pw || !pw.is_null() { 1 } else { 2 };
+        let mut body = json!({
+            "type": s.kind,
+            "authType": auth,
+            "key": EncString::encrypt(&secret, &keys.user).to_string(),
+            "name": crypto::enc(&s.name, &key),
+            "notes": opt(&s.notes),
+            "maxAccessCount": s.max_access,
+            "expirationDate": s.expiration,
+            "deletionDate": s.deletion,
+            "disabled": s.disabled,
+            "hideEmail": s.hide_email,
+            "password": pw,
+        });
+        if s.kind == 0 {
+            body["text"] = json!({ "text": opt(&s.text), "hidden": s.hidden });
+        }
+        let res = if s.id.is_empty() {
+            match file {
+                Some((name, data)) if s.kind == 1 => {
+                    let enc_name = crypto::enc(&name, &key);
+                    let k2 = key.clone();
+                    let enc = tokio::task::spawn_blocking(move || crypto::encrypt_buffer(&data, &k2)).await?;
+                    body["file"] = json!({ "fileName": enc_name });
+                    body["fileLength"] = json!(enc.len());
+                    let r = self.api.call(Method::POST, "/sends/file/v2", Some(body)).await?;
+                    let send = field(&r, "sendResponse").cloned().ok_or_else(|| anyhow!("the server didn't accept the file"))?;
+                    let url = field_str(&r, "url").unwrap_or_default();
+                    if api::field_i64(&r, "fileUploadType").unwrap_or(0) == 1 {
+                        self.api.upload_azure(&url, enc).await?;
+                    } else {
+                        self.api.upload(&url, &enc_name, enc).await?;
+                    }
+                    send
+                }
+                _ if s.kind == 1 => bail!("pick a file"),
+                _ => self.api.call(Method::POST, "/sends", Some(body)).await?,
+            }
+        } else {
+            if s.kind == 1 {
+                // A file Send's file can't change; the server keeps the file part as it is.
+                body["file"] = Value::Null;
+            }
+            let r = self.api.call(Method::PUT, &format!("/sends/{}", s.id), Some(body)).await?;
+            if password.is_none() && s.has_password {
+                self.api.call(Method::PUT, &format!("/sends/{}/remove-password", s.id), None).await?
+            } else {
+                r
+            }
+        };
+        let id = field_str(&res, "id").ok_or_else(|| anyhow!("the server didn't return the Send"))?;
+        self.update_raw("sends", &id, Some(res.clone()));
+        Ok(model::decrypt_send(&res, &keys.user))
+    }
+
+    pub async fn delete_send(&self, id: &str) -> anyhow::Result<()> {
+        self.api.call(Method::DELETE, &format!("/sends/{id}"), None).await?;
+        self.update_raw("sends", id, None);
+        Ok(())
+    }
+
+    /// Forgets the keys and tokens (the app deletes what it kept).
+    pub fn logout(&self) {
+        self.lock();
+        self.api.set_tokens(Tokens::default());
+    }
+}
+
+/// The PIN key wraps the user key like Bitwarden's PIN unlock: the account's KDF over the PIN with
+/// the e-mail (salt) as salt, stretched, then AES-256-CBC-HMAC (pinKeyEncryptedUserKey).
+pub fn pin_protect(pin: &str, account: &Account, user: &SymKey) -> anyhow::Result<String> {
+    let k = account.kdf().derive(pin.as_bytes(), account.salt().as_bytes()).map_err(|e| anyhow!("{e}"))?;
+    Ok(crypto::protect_user_key(&k, user))
+}
+
+pub fn pin_unlock(pin: &str, account: &Account, protected: &str) -> anyhow::Result<SymKey> {
+    let k = account.kdf().derive(pin.as_bytes(), account.salt().as_bytes()).map_err(|e| anyhow!("{e}"))?;
+    crypto::decrypt_user_key(&k, protected).context("wrong PIN")
+}

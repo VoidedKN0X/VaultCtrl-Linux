@@ -1,0 +1,63 @@
+[package]
+name = "vaultctrl"
+version = "1.0.0"
+edition = "2024"
+license = "GPL-3.0-only"
+description = "VaultCtrl for Linux phones: a native Bitwarden and Vaultwarden password manager (GTK4/libadwaita)"
+
+[lib]
+name = "vaultcore"
+path = "src/lib.rs"
+
+[[bin]]
+name = "vaultctrl"
+path = "src/main.rs"
+
+[dependencies]
+gtk = { package = "gtk4", version = "0.11", features = ["v4_20"] }
+adw = { package = "libadwaita", version = "0.9", features = ["v1_8"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "json", "multipart"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+async-channel = "2"
+futures-util = { version = "0.3", default-features = false }
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+rand = "0.8"
+base64 = "0.22"
+# Bitwarden's cryptography (AES-256-CBC + HMAC-SHA256 cipher strings, PBKDF2/Argon2id, HKDF, RSA-OAEP)
+aes = "0.8"
+cbc = { version = "0.1", features = ["alloc"] }
+hmac = "0.12"
+sha1 = "0.10"
+sha2 = "0.10"
+hkdf = "0.12"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+argon2 = { version = "0.5", default-features = false, features = ["alloc", "zeroize"] }
+rsa = { version = "0.9", default-features = false, features = ["std", "sha2"] }
+ed25519-dalek = { version = "2", default-features = false, features = ["std", "rand_core", "zeroize"] }
+zeroize = { version = "1", features = ["derive"] }
+aes-gcm = "0.10"
+oo7 = { version = "0.7", default-features = false, features = ["tokio", "native_crypto"] }
+libc = "0.2"
+
+[build-dependencies]
+glib-build-tools = "0.22"
+
+[profile.release]
+# Small without losing anything: optimise for size, whole-program LTO, no unwinding tables.
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# Quicker builds for trying things on the phone.
+[profile.phonetest]
+inherits = "release"
+lto = false
+codegen-units = 16
+opt-level = 1
+strip = true
