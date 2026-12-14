@@ -13,6 +13,10 @@ path = "src/lib.rs"
 name = "vaultctrl"
 path = "src/main.rs"
 
+[features]
+# Test and debug hooks (screens, mocks, measuring): never in release builds.
+testhooks = []
+
 [dependencies]
 gtk = { package = "gtk4", version = "0.11", features = ["v4_20"] }
 adw = { package = "libadwaita", version = "0.9", features = ["v1_8"] }

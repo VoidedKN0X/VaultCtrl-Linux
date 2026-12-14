@@ -88,7 +88,7 @@ fn scroll(w: &Window, end: bool) {
 }
 
 fn open_pages(w: &Window) {
-    if let Ok(p) = std::env::var("VAULTCTRL_PAGE") {
+    if let Ok(p) = crate::hook!("VAULTCTRL_PAGE") {
         let w = w.clone();
         glib::timeout_add_local_once(std::time::Duration::from_millis(900), move || {
             for part in p.split(',') {
@@ -107,7 +107,7 @@ pub fn run(w: &Window) {
         return;
     }
     if crate::test_mode() {
-        if let (Ok(spec), false) = (std::env::var("VAULTCTRL_TEST_LOGIN"), w.session().is_some()) {
+        if let (Ok(spec), false) = (crate::hook!("VAULTCTRL_TEST_LOGIN"), w.session().is_some()) {
             let parts: Vec<String> = spec.splitn(3, '|').map(str::to_string).collect();
             if parts.len() == 3 {
                 let w = w.clone();
@@ -135,7 +135,7 @@ pub fn run(w: &Window) {
                 return;
             }
         }
-        if let (Ok(pw), true) = (std::env::var("VAULTCTRL_TEST_UNLOCK"), w.session().is_some() && !w.unlocked()) {
+        if let (Ok(pw), true) = (crate::hook!("VAULTCTRL_TEST_UNLOCK"), w.session().is_some() && !w.unlocked()) {
             let w2 = w.clone();
             crate::ui::lock::unlock_password(w, Zeroizing::new(pw), move |e| {
                 if let Some(e) = e {

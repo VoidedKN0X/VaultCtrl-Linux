@@ -120,7 +120,7 @@ fn test_keys_dir() -> Option<std::path::PathBuf> {
     if !crate::test_mode() {
         return None;
     }
-    std::env::var_os("VAULTCTRL_TEST_KEYS_DIR").map(std::path::PathBuf::from)
+    crate::hook!("VAULTCTRL_TEST_KEYS_DIR").ok().map(std::ffi::OsString::from).map(std::path::PathBuf::from)
 }
 
 /// AES-256-GCM with a random 12-byte nonce in front.

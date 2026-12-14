@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+pub mod blurbar;
 pub mod clip;
 pub mod edit;
 pub mod folders;
@@ -11,7 +12,7 @@ pub mod login;
 pub mod quick;
 pub mod send;
 pub mod settings;
-pub mod testhooks;
+pub mod targets;
 pub mod vault;
 pub mod widgets;
 pub mod window;

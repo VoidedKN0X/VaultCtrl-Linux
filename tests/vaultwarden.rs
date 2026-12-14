@@ -38,6 +38,40 @@ async fn login(server: &str, email: &str, password: &str) -> Session {
     s
 }
 
+/// Phase "seed": registers a throwaway account (PBKDF2) on a fresh local Vaultwarden, then fills it
+/// with items for checking screens (scrolling lists, the blurred tab bar).
+async fn register(server: &str, email: &str, password: &str) {
+    use vaultcore::bw::crypto;
+    let iterations = 600_000;
+    let mk = crypto::master_key(password, email, &crypto::Kdf::Pbkdf2 { iterations }).expect("master key");
+    // Vaultwarden 1.3x: a verification token first (handed back directly without mail), then finish.
+    let c = reqwest::Client::new();
+    let r = c.post(format!("{server}/identity/accounts/register/send-verification-email")).json(&serde_json::json!({"email": email, "name": "QA", "receiveMarketingEmails": false})).send().await.expect("verification");
+    let status = r.status();
+    let token = r.text().await.unwrap_or_default();
+    assert!(status.is_success(), "verification: {status} {token}");
+    let token = serde_json::from_str::<String>(&token).unwrap_or(token);
+    let body = serde_json::json!({
+        "email": email, "emailVerificationToken": token, "masterPasswordHint": null,
+        "masterPasswordHash": crypto::master_password_hash(&mk, password, 1),
+        "userSymmetricKey": crypto::protect_user_key(&mk, &crypto::SymKey::generate()),
+        "kdf": 0, "kdfIterations": iterations,
+    });
+    let r = c.post(format!("{server}/identity/accounts/register/finish")).json(&body).send().await.expect("register");
+    assert!(r.status().is_success(), "register: {} {}", r.status(), r.text().await.unwrap_or_default());
+    let s = login(server, email, password).await;
+    let names = ["GitHub", "Proton Mail", "Bank – Current account", "Fediverse", "Router admin", "Wi-Fi at home", "Steam", "Nextcloud", "Matrix", "Tax office", "Insurance", "Electricity", "Library card", "Gym", "Train tickets", "Café loyalty ☕", "Pharmacy", "School portal", "Domain registrar", "Backup server"];
+    for (i, n) in names.iter().enumerate() {
+        let mut l = Item::new(if i % 7 == 6 { model::NOTE } else { model::LOGIN });
+        l.name = n.to_string();
+        l.login.username = format!("alex{i}@example.test");
+        l.login.password = format!("Pw-{i}-{}", "x".repeat(i));
+        l.favorite = i % 5 == 0;
+        s.save_item(&l, &[]).await.expect("seed item");
+    }
+    println!("seeded {} items", names.len());
+}
+
 fn find<'a>(items: &'a [Item], name: &str) -> &'a Item {
     items.iter().find(|i| i.name == name && i.deleted.is_none()).unwrap_or_else(|| panic!("no item {name}"))
 }
@@ -51,6 +85,9 @@ async fn against_vaultwarden() {
     let email = env("VAULTCTRL_IT_EMAIL").expect("email");
     let password = env("VAULTCTRL_IT_PASSWORD").expect("password");
     let phase = env("VAULTCTRL_IT_PHASE").unwrap_or_else(|| "read".into());
+    if phase == "seed" {
+        register(&server, &email, &password).await;
+    }
     let s = login(&server, &email, &password).await;
     let v = s.vault().expect("decrypt");
     println!("account {} kdf {:?}: {} items, {} folders, {} sends, {} orgs, {} collections", v.email, s.account().kdf, v.items.len(), v.folders.len(), v.sends.len(), v.orgs.len(), v.collections.len());

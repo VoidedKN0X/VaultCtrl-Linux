@@ -118,7 +118,13 @@ pub fn tr(s: &str) -> String {
 /// An error for people: each part of its chain translated, the first letter capitalised.
 pub fn err(e: &anyhow::Error) -> String {
     let text = format!("{e:#}");
-    let mut out: Vec<String> = text.split(": ").map(tr).collect();
+    // The HTTP library's own detail (URLs, "client error (SendRequest)", …) means nothing to you:
+    // only what VaultCtrl says about it.
+    let raw = ["error sending request", "client error", "error decoding", "error following redirect", "operation timed out", "dns error", "tcp connect error", "connection closed", "invalid certificate"];
+    let mut out: Vec<String> = text.split(": ").take_while(|s| !raw.iter().any(|r| s.starts_with(r))).map(tr).collect();
+    if out.is_empty() {
+        out.push(tr("couldn't reach the server"));
+    }
     if let Some(first) = out.first_mut() {
         let mut c = first.chars();
         if let Some(f0) = c.next() {
@@ -130,4 +136,17 @@ pub fn err(e: &anyhow::Error) -> String {
         return tr("this account uses Bitwarden's new (v2) encryption, which VaultCtrl doesn't support yet");
     }
     out.join(": ")
+}
+
+#[cfg(test)]
+mod err_tests {
+    #[test]
+    fn http_detail_is_left_out() {
+        let e = anyhow::anyhow!("error sending request for url (http://127.0.0.1:1/x): client error (SendRequest): connection closed before message completed").context("couldn't reach the server");
+        assert_eq!(super::err(&e), "Couldn't reach the server");
+        let e = anyhow::anyhow!("error sending request for url (http://x/)");
+        assert_eq!(super::err(&e), "Couldn't reach the server");
+        let e = anyhow::anyhow!("rate limited");
+        assert_eq!(super::err(&e), "Rate limited");
+    }
 }

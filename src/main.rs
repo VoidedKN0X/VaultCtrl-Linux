@@ -9,6 +9,19 @@
 //!   vaultctrl --sync         sync now
 //!   vaultctrl bitwarden://duo-callback?…   the browser's answer after Duo (two-step login)
 
+/// A test or debug hook from the environment (`<APP>_TAB`, …): only in builds with the
+/// `testhooks` feature; release builds don't read (or contain) them.
+#[macro_export]
+macro_rules! hook {
+    ($name:literal) => {{
+        #[cfg(feature = "testhooks")]
+        let v = std::env::var($name);
+        #[cfg(not(feature = "testhooks"))]
+        let v: Result<String, std::env::VarError> = Err(std::env::VarError::NotPresent);
+        v
+    }};
+}
+
 mod app;
 mod data;
 mod i18n;
@@ -25,8 +38,11 @@ use gtk::{gio, glib};
 /// VAULTCTRL_TEST=1: a separate instance for testing, with its own app ID, keyring items and
 /// folders (vaultctrl-test). It never touches the VaultCtrl you use.
 pub fn test_mode() -> bool {
+    if !cfg!(feature = "testhooks") {
+        return false;
+    }
     static T: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *T.get_or_init(|| std::env::var_os("VAULTCTRL_TEST").is_some())
+    *T.get_or_init(|| crate::hook!("VAULTCTRL_TEST").is_ok())
 }
 
 /// The application ID (also the keyring items' "application" attribute).
@@ -133,7 +149,7 @@ fn activate(_app: &adw::Application) {
         }
         None => w.present(),
     }
-    ui::testhooks::run(&w);
+    ui::targets::run(&w);
 }
 
 fn main() -> glib::ExitCode {

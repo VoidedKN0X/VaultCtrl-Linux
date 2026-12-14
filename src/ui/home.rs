@@ -62,11 +62,10 @@ fn tab_bar(stack: &adw::ViewStack, tabs: &[(&'static str, &'static str, &'static
 }
 
 pub fn select_tab(name: &str) {
-    STACK.with(|s| {
-        if let Some(st) = s.borrow().as_ref() {
-            st.set_visible_child_name(name);
-        }
-    });
+    // Not borrowed while switching: the tab's notify handlers run at once.
+    if let Some(st) = STACK.with(|s| s.borrow().clone()) {
+        st.set_visible_child_name(name);
+    }
 }
 
 /// The square with the account's initial, opening You.
@@ -130,10 +129,14 @@ pub fn page(w: &Window) -> adw::NavigationPage {
     let bar = tab_bar(&stack, &[("vault", t("Vault"), "vaultctrl-vault-symbolic"), ("send", t("Send"), "document-send-symbolic"), ("generator", t("Generator"), "media-playlist-shuffle-symbolic"), ("settings", t("Settings"), "emblem-system-symbolic")]);
     let overlay = gtk::Overlay::new();
     overlay.set_child(Some(&stack));
-    overlay.add_overlay(&bar);
+    // The page scrolls on under the bar, blurred (blurbar.rs, like Android's blur behind CtrlBottomBar).
+    let bar_blur = crate::ui::blurbar::BlurBar::new(&bar, &stack, 999.0, false);
+    bar_blur.set_halign(gtk::Align::Center);
+    bar_blur.set_valign(gtk::Align::End);
+    overlay.add_overlay(&bar_blur);
     STACK.with(|s| s.replace(Some(stack.clone())));
     // For checking screens on a device: VAULTCTRL_TAB=vault|send|generator|settings.
-    if let Ok(t) = std::env::var("VAULTCTRL_TAB") {
+    if let Ok(t) = crate::hook!("VAULTCTRL_TAB") {
         stack.set_visible_child_name(&t);
     }
     adw::NavigationPage::builder().title("VaultCtrl").tag("home").child(&overlay).build()

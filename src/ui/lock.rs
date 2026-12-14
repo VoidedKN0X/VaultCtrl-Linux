@@ -117,7 +117,7 @@ pub fn watch_phone_lock() {
 /// Opens `target` now when unlocked, else right after unlocking (never on top of the lock screen).
 pub fn when_unlocked(w: &Window, target: &str) {
     if w.unlocked() {
-        crate::ui::testhooks::open_target(w, target);
+        crate::ui::targets::open_target(w, target);
     } else {
         PENDING.with(|p| p.borrow_mut().push(target.to_string()));
     }
@@ -125,7 +125,7 @@ pub fn when_unlocked(w: &Window, target: &str) {
 
 pub fn run_pending(w: &Window) {
     for t in PENDING.with(|p| p.take()) {
-        crate::ui::testhooks::open_target(w, &t);
+        crate::ui::targets::open_target(w, &t);
     }
 }
 
