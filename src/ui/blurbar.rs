@@ -6,6 +6,10 @@
 //! GtkWidgetPaintable, so its cached render nodes are reused), blurred and clipped to the bar's
 //! rounded shape. The bar's own see-through tone then lies on top (its CSS).
 //!
+//! Radii are Android's (dp = GTK logical px) and blur exactly as much: Android's RenderEffect
+//! turns a radius into a Gaussian sigma of 0.57735 × radius + 0.5 (Skia's convertRadiusToSigma),
+//! GSK uses sigma = radius / 2, so [gsk_radius] converts (44 dp → GSK 51.8).
+//!
 //! Affordable at Android's full radius: the strip under the bar is rendered at 1/[DOWNSCALE] size,
 //! blurred there with radius/[DOWNSCALE] and scaled back up with linear filtering, which looks the
 //! same as the full blur at a fraction of the cost. That small texture is only made again when the
@@ -13,11 +17,12 @@
 //!
 //! The source widget gets the `ctrl-blur-source` CSS class: style it with the page background
 //! (`.ctrl-blur-source { background-color: var(--window-bg-color); }`), like Haze's
-//! backgroundColor, or a see-through page would show through sharp.
+//! backgroundColor, or a see-through page would show through sharp. Apps that know the colour
+//! can also hand it over with [set_backdrop] (laid under the page inside the blur).
 //!
 //! With the cairo renderer, "Reduce transparency", or when frames get slow while it blurs, it falls
 //! back to the solid bar (the `solid` CSS class on the bar). Test builds (`testhooks` feature):
-//! `CTRL_BLUR=0` (no blur), `CTRL_BLUR_RADIUS=<px>`, `CTRL_BLUR_DOWNSCALE=<n>`.
+//! `CTRL_BLUR=0` (no blur), `CTRL_BLUR_RADIUS=<dp>`, `CTRL_BLUR_DOWNSCALE=<n>`.
 //!
 //! Reusable and identical in every Ctrl app: `BlurBar::new(&bar, &content, 999.0, false)`; style
 //! `.solid` on the bar for the fallback.
@@ -36,8 +41,36 @@ thread_local! {
     static ALL: RefCell<Vec<glib::WeakRef<BlurBar>>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Blur radius in logical px: Android's Haze blurRadius, 44 dp.
+/// Blur radius in dp (logical px): Android's Haze blurRadius under the Island bar, 44 dp.
 pub const RADIUS: f32 = 44.0;
+
+thread_local! {
+    /// The app's radius ([set_radius]), [RADIUS] unless it sets one.
+    static APP_RADIUS: Cell<f32> = const { Cell::new(RADIUS) };
+    /// The page's background colour ([set_backdrop]), laid under the page inside the blur.
+    static BACKDROP: Cell<Option<(f32, f32, f32)>> = const { Cell::new(None) };
+}
+
+/// The GSK blur radius that blurs as much as Android's `radius` dp (see the module docs).
+pub fn gsk_radius(radius: f32) -> f32 {
+    if radius <= 0.0 { 0.0 } else { 2.0 * (0.577_35 * radius + 0.5) }
+}
+
+/// The app's own blur radius in dp, when its Android bar blurs by another amount than [RADIUS]
+/// (e.g. a 20 dp composer). Call before the bars first draw.
+pub fn set_radius(r: f32) {
+    APP_RADIUS.with(|a| a.set(r.max(0.0)));
+}
+
+/// The window background (red, green, blue, 0..1) the page is drawn on, laid under the page inside
+/// the blur (HazeStyle's backgroundColor), for pages that don't carry the `ctrl-blur-source` style.
+pub fn set_backdrop(r: f32, g: f32, b: f32) {
+    BACKDROP.with(|c| c.set(Some((r, g, b))));
+    for b in bars() {
+        b.imp().stale.set(true);
+        b.queue_draw();
+    }
+}
 
 /// The strip under the bar is blurred at 1/DOWNSCALE of its size.
 pub const DOWNSCALE: f32 = 4.0;
@@ -49,11 +82,12 @@ fn test_value(name: &str) -> Option<f32> {
     std::env::var(name).ok().and_then(|v| v.parse().ok())
 }
 
-fn radius() -> f32 {
+/// The radius in use, in dp (the app's, or `CTRL_BLUR_RADIUS` in test builds).
+pub fn radius() -> f32 {
     thread_local! {
-        static R: f32 = test_value("CTRL_BLUR_RADIUS").unwrap_or(RADIUS).max(0.0);
+        static R: Option<f32> = test_value("CTRL_BLUR_RADIUS").map(|r| r.max(0.0));
     }
-    R.with(|r| *r)
+    R.with(|r| *r).unwrap_or_else(|| APP_RADIUS.with(|a| a.get()))
 }
 
 fn downscale() -> f32 {
@@ -205,8 +239,14 @@ impl BlurBar {
         if b.width() <= 0.0 || b.height() <= 0.0 {
             return None;
         }
-        let rad = radius();
-        let region = graphene::Rect::new((b.x() - rad).floor(), (b.y() - rad).floor(), (b.width() + 2.0 * rad).ceil(), (b.height() + 2.0 * rad).ceil());
+        let rad = gsk_radius(radius());
+        let d = downscale();
+        // The bar plus a texel each side (linear filtering at the edge). The blur still reads the
+        // page around it: GSK renders the blur's input beyond the viewport by the blur's reach.
+        let (x, y) = ((b.x() - d).floor(), (b.y() - d).floor());
+        let (w, h) = (((b.width() + 2.0 * d) / d).ceil().max(1.0), ((b.height() + 2.0 * d) / d).ceil().max(1.0));
+        // Whole small pixels, so the strip maps back exactly.
+        let region = graphene::Rect::new(x, y, w * d, h * d);
         let cached = if imp.stale.get() { None } else { imp.cache.borrow().as_ref().filter(|(_, at)| *at == region).map(|(tex, _)| tex.clone()) };
         if let Some(tex) = cached {
             return Some((b, region, tex));
@@ -215,13 +255,15 @@ impl BlurBar {
         let p = imp.paintable.borrow().clone()?;
         let origin = src.compute_point(self, &graphene::Point::new(0.0, 0.0))?;
         let renderer = self.native().and_then(|n| n.renderer())?;
-        let d = downscale();
-        let (w, h) = ((region.width() / d).ceil().max(1.0), (region.height() / d).ceil().max(1.0));
         // The page under the region, at 1/d size, blurred there with radius/d.
         let ss = gtk::Snapshot::new();
         ss.push_clip(&graphene::Rect::new(0.0, 0.0, w, h));
         ss.push_blur((rad / d) as f64);
         ss.scale(1.0 / d, 1.0 / d);
+        if let Some((r, g, bl)) = BACKDROP.with(|c| c.get()) {
+            let m = 2.0 * rad + 2.0 * d;
+            ss.append_color(&gdk::RGBA::new(r, g, bl, 1.0), &graphene::Rect::new(-m, -m, region.width() + 2.0 * m, region.height() + 2.0 * m));
+        }
         ss.translate(&graphene::Point::new(origin.x() - region.x(), origin.y() - region.y()));
         p.snapshot(&ss, src.width() as f64, src.height() as f64);
         ss.pop();
@@ -248,7 +290,7 @@ impl BlurBar {
             let median = v[v.len() / 2] as f64 / 1000.0;
             f.clear();
             if median > SLOW_MS {
-                glib::g_message!("blur", "frames take {median:.1} ms, using the solid bar");
+                glib::g_debug!("blur", "frames take {median:.1} ms, using the solid bar");
                 drop(f);
                 disable_for_good();
             }
@@ -284,14 +326,18 @@ pub fn set_enabled(on: bool) {
         return;
     }
     OFF.with(|o| o.set(!on));
-    let bars: Vec<BlurBar> = ALL.with(|a| {
+    for b in bars() {
+        b.update_style();
+    }
+}
+
+/// The bars alive (collected first, so nothing is borrowed while they redraw).
+fn bars() -> Vec<BlurBar> {
+    ALL.with(|a| {
         let mut a = a.borrow_mut();
         a.retain(|w| w.upgrade().is_some());
         a.iter().filter_map(|w| w.upgrade()).collect()
-    });
-    for b in bars {
-        b.update_style();
-    }
+    })
 }
 
 #[allow(dead_code)]
