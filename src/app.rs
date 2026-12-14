@@ -15,6 +15,10 @@ pub fn set(app: &adw::Application) {
     APP.with(|a| a.replace(Some(app.clone())));
 }
 
+pub fn get() -> Option<adw::Application> {
+    APP.with(|a| a.borrow().clone())
+}
+
 /// A short vibration through feedbackd (long-press). Does nothing without feedbackd.
 pub fn haptic(event: &'static str) {
     let have = FEEDBACK.with(|f| f.borrow().clone());

@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Vault, Send, Generator and Settings on the floating tab bar (the Bitwarden apps' four tabs), in
+//! the Ctrl Tonal look: the "VaultCtrl" wordmark at the top with sync and the profile square, the
+//! pill tab bar at the bottom.
+
+use std::cell::RefCell;
+
+use adw::prelude::*;
+
+use crate::i18n::t;
+use crate::ui::widgets::*;
+use crate::ui::window::{Changed, Window};
+
+thread_local! {
+    static STACK: RefCell<Option<adw::ViewStack>> = const { RefCell::new(None) };
+}
+
+/// The floating tab bar (CtrlBottomBar): a pill only as wide as its tabs, the selected tab a soft
+/// accent pill with its icon and name, the others just their icon.
+fn tab_bar(stack: &adw::ViewStack, tabs: &[(&'static str, &'static str, &'static str)]) -> gtk::Box {
+    let bar = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+    bar.add_css_class("ctrl-tabbar");
+    bar.set_halign(gtk::Align::Center);
+    bar.set_valign(gtk::Align::End);
+    let mut parts: Vec<(&'static str, gtk::Button, gtk::Image, gtk::Label)> = vec![];
+    for (name, title, icon_name) in tabs {
+        let img = gtk::Image::from_icon_name(icon_name);
+        let label = gtk::Label::builder().label(*title).css_classes(["ctrl-tab-label"]).build();
+        let inner = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        inner.set_halign(gtk::Align::Center);
+        inner.append(&img);
+        inner.append(&label);
+        let b = gtk::Button::builder().child(&inner).css_classes(["ctrl-tab"]).tooltip_text(*title).build();
+        b.update_property(&[gtk::accessible::Property::Label(title)]);
+        let (st, n) = (stack.clone(), *name);
+        b.connect_clicked(move |_| {
+            if st.visible_child_name().as_deref() != Some(n) {
+                crate::app::haptic("button-pressed");
+            }
+            st.set_visible_child_name(n);
+        });
+        bar.append(&b);
+        parts.push((name, b, img, label));
+    }
+    let update = move |st: &adw::ViewStack| {
+        let cur = st.visible_child_name();
+        for (name, b, img, label) in &parts {
+            let sel = cur.as_deref() == Some(*name);
+            if sel {
+                b.add_css_class("selected");
+            } else {
+                b.remove_css_class("selected");
+            }
+            img.set_pixel_size(if sel { 18 } else { 20 });
+            label.set_visible(sel);
+            b.set_has_tooltip(!sel);
+        }
+    };
+    update(stack);
+    stack.connect_visible_child_name_notify(update);
+    bar
+}
+
+pub fn select_tab(name: &str) {
+    STACK.with(|s| {
+        if let Some(st) = s.borrow().as_ref() {
+            st.set_visible_child_name(name);
+        }
+    });
+}
+
+/// The square with the account's initial, opening You.
+pub fn profile_button(w: &Window) -> gtk::Button {
+    let email = w.session().map(|s| s.account().email).unwrap_or_default();
+    let initial = email.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "V".into());
+    let b = gtk::Button::builder().css_classes(["profile-button"]).valign(gtk::Align::Center).tooltip_text(t("You")).build();
+    b.set_child(Some(&gtk::Label::builder().label(initial).css_classes(["profile-initial"]).build()));
+    let w = w.clone();
+    b.connect_clicked(move |_| w.push(&crate::ui::you::page(&w)));
+    b
+}
+
+/// The sync square: spins while syncing.
+fn sync_button(w: &Window) -> gtk::Button {
+    let b = square("view-refresh-symbolic", t("Sync"));
+    {
+        let w = w.clone();
+        b.connect_clicked(move |_| w.sync(false));
+    }
+    let weak = b.downgrade();
+    let w2 = w.clone();
+    w.subscribe(move |c| {
+        let Some(b) = weak.upgrade() else { return false };
+        if *c == Changed::Syncing {
+            b.set_sensitive(!w2.i().syncing.get());
+        }
+        true
+    });
+    b
+}
+
+/// A main tab: the wordmark on the left, `actions` on the right, then the content.
+fn tab(content: &impl IsA<gtk::Widget>, actions: &[&gtk::Widget]) -> adw::ToolbarView {
+    let hb = adw::HeaderBar::builder().show_title(false).css_classes(["home-top"]).build();
+    hb.pack_start(&gtk::Label::builder().label("VaultCtrl").css_classes(["wordmark"]).build());
+    for a in actions.iter().rev() {
+        hb.pack_end(*a);
+    }
+    let tv = adw::ToolbarView::new();
+    tv.add_top_bar(&hb);
+    tv.set_content(Some(content));
+    tv
+}
+
+pub fn page(w: &Window) -> adw::NavigationPage {
+    let stack = adw::ViewStack::new();
+    let vault_actions = hbox(8);
+    vault_actions.append(&sync_button(w));
+    vault_actions.append(&profile_button(w));
+    let send_actions = hbox(8);
+    send_actions.append(&profile_button(w));
+    let gen_actions = hbox(8);
+    gen_actions.append(&profile_button(w));
+    let set_actions = hbox(8);
+    set_actions.append(&profile_button(w));
+    stack.add_titled(&tab(&crate::ui::vault::view(w), &[vault_actions.upcast_ref()]), Some("vault"), t("Vault"));
+    stack.add_titled(&tab(&crate::ui::send::view(w), &[send_actions.upcast_ref()]), Some("send"), t("Send"));
+    stack.add_titled(&tab(&crate::ui::generator::view(w), &[gen_actions.upcast_ref()]), Some("generator"), t("Generator"));
+    stack.add_titled(&tab(&crate::ui::settings::view(w), &[set_actions.upcast_ref()]), Some("settings"), t("Settings"));
+    let bar = tab_bar(&stack, &[("vault", t("Vault"), "vaultctrl-vault-symbolic"), ("send", t("Send"), "document-send-symbolic"), ("generator", t("Generator"), "media-playlist-shuffle-symbolic"), ("settings", t("Settings"), "emblem-system-symbolic")]);
+    let overlay = gtk::Overlay::new();
+    overlay.set_child(Some(&stack));
+    overlay.add_overlay(&bar);
+    STACK.with(|s| s.replace(Some(stack.clone())));
+    // For checking screens on a device: VAULTCTRL_TAB=vault|send|generator|settings.
+    if let Ok(t) = std::env::var("VAULTCTRL_TAB") {
+        stack.set_visible_child_name(&t);
+    }
+    adw::NavigationPage::builder().title("VaultCtrl").tag("home").child(&overlay).build()
+}

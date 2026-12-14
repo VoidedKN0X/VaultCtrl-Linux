@@ -1,0 +1,48 @@
+[Desktop Entry]
+Type=Application
+Name=VaultCtrl
+GenericName=Password manager
+GenericName[nl]=Wachtwoordbeheerder
+GenericName[fr]=Gestionnaire de mots de passe
+GenericName[de]=Passwortmanager
+Comment=Your Bitwarden or Vaultwarden vault, native on your phone
+Comment[nl]=Je Bitwarden- of Vaultwarden-kluis, native op je telefoon
+Comment[fr]=Votre coffre Bitwarden ou Vaultwarden, natif sur votre téléphone
+Comment[de]=Dein Bitwarden- oder Vaultwarden-Tresor, nativ auf deinem Telefon
+Exec=vaultctrl %u
+Icon=com.vknxworks.VaultCtrl
+Terminal=false
+Categories=Utility;Security;GTK;
+Keywords=Bitwarden;Vaultwarden;password;passwords;vault;2FA;TOTP;authenticator;Send;passkey;
+MimeType=x-scheme-handler/bitwarden;
+StartupNotify=true
+X-Purism-FormFactor=Workstation;Mobile;
+Actions=quick;new;generator;lock;
+
+[Desktop Action quick]
+Name=Quick search
+Name[nl]=Snel zoeken
+Name[fr]=Recherche rapide
+Name[de]=Schnellsuche
+Exec=vaultctrl --quick
+
+[Desktop Action new]
+Name=New login
+Name[nl]=Nieuwe login
+Name[fr]=Nouvel identifiant
+Name[de]=Neue Anmeldung
+Exec=vaultctrl --new
+
+[Desktop Action generator]
+Name=Generator
+Name[nl]=Generator
+Name[fr]=Générateur
+Name[de]=Generator
+Exec=vaultctrl --generator
+
+[Desktop Action lock]
+Name=Lock vault
+Name[nl]=Kluis vergrendelen
+Name[fr]=Verrouiller le coffre
+Name[de]=Tresor sperren
+Exec=vaultctrl --lock

@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! The window and what the screens share: the signed-in account (session), the decrypted vault while
+//! it's unlocked, and a small change bus so screens refresh themselves.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::sync::Arc;
+
+use adw::prelude::*;
+
+use crate::data::{prefs, store};
+use crate::i18n::t;
+use crate::rt;
+use vaultcore::bw::model::{Item, Vault};
+use vaultcore::bw::session::Session;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Changed {
+    /// The decrypted vault changed (sync, an edit, unlock).
+    Vault,
+    Prefs,
+    Syncing,
+}
+
+#[derive(Clone)]
+pub struct Window(Rc<Inner>);
+
+pub struct Inner {
+    pub app: adw::Application,
+    pub win: adw::ApplicationWindow,
+    pub nav: adw::NavigationView,
+    pub toasts: adw::ToastOverlay,
+    pub session: RefCell<Option<Arc<Session>>>,
+    pub vault: RefCell<Rc<Vault>>,
+    pub syncing: Cell<bool>,
+    pub sync_error: RefCell<Option<String>>,
+    listeners: RefCell<Vec<Box<dyn Fn(&Changed) -> bool>>>,
+}
+
+thread_local! {
+    static CURRENT: RefCell<Option<Window>> = const { RefCell::new(None) };
+}
+
+/// A short message at the bottom of whichever VaultCtrl window is in front.
+pub fn toast(text: &str) {
+    if crate::ui::quick::toast(text) {
+        return;
+    }
+    if let Some(w) = Window::current() {
+        w.toast(text);
+    }
+}
+
+pub fn device_name() -> String {
+    let model = std::fs::read_to_string("/proc/device-tree/model").ok().map(|s| s.trim_matches(char::from(0)).trim().to_string()).filter(|s| !s.is_empty());
+    format!("VaultCtrl ({})", model.unwrap_or_else(|| "Linux".into()))
+}
+
+impl Window {
+    pub fn new(app: &adw::Application) -> Self {
+        let nav = adw::NavigationView::new();
+        let toasts = adw::ToastOverlay::new();
+        toasts.set_child(Some(&nav));
+        let win = adw::ApplicationWindow::builder().application(app).title("VaultCtrl").default_width(400).default_height(800).width_request(360).height_request(294).content(&toasts).build();
+        if crate::test_mode() {
+            win.add_css_class("devel");
+        }
+        let this = Self(Rc::new(Inner {
+            app: app.clone(),
+            win,
+            nav,
+            toasts,
+            session: RefCell::new(None),
+            vault: RefCell::new(Rc::new(Vault::default())),
+            syncing: Cell::new(false),
+            sync_error: RefCell::new(None),
+            listeners: RefCell::new(vec![]),
+        }));
+        this.0.win.connect_is_active_notify(|_| crate::ui::lock::activity_changed());
+        CURRENT.with(|c| c.replace(Some(this.clone())));
+        this
+    }
+
+    pub fn current() -> Option<Window> {
+        CURRENT.with(|c| c.borrow().clone())
+    }
+    pub fn i(&self) -> &Inner {
+        &self.0
+    }
+    pub fn app(&self) -> &adw::Application {
+        &self.0.app
+    }
+    pub fn widget(&self) -> &adw::ApplicationWindow {
+        &self.0.win
+    }
+    pub fn nav(&self) -> &adw::NavigationView {
+        &self.0.nav
+    }
+    pub fn push(&self, p: &adw::NavigationPage) {
+        self.0.nav.push(p);
+    }
+    pub fn pop(&self) {
+        self.0.nav.pop();
+    }
+    pub fn present(&self) {
+        self.0.win.present();
+    }
+    pub fn toast(&self, text: &str) {
+        let toast = adw::Toast::new(text);
+        toast.set_timeout(3);
+        self.0.toasts.add_toast(toast);
+    }
+
+    /// Calls `f` on every change until it returns false (its widget is gone).
+    pub fn subscribe(&self, f: impl Fn(&Changed) -> bool + 'static) {
+        self.0.listeners.borrow_mut().push(Box::new(f));
+    }
+
+    pub fn changed(&self, c: Changed) {
+        let list = self.0.listeners.take();
+        let keep: Vec<_> = list.into_iter().filter(|f| f(&c)).collect();
+        let mut l = self.0.listeners.borrow_mut();
+        let added = std::mem::take(&mut *l);
+        *l = keep;
+        l.extend(added);
+    }
+
+    pub fn session(&self) -> Option<Arc<Session>> {
+        self.0.session.borrow().clone()
+    }
+
+    pub fn set_session(&self, s: Option<Arc<Session>>) {
+        self.0.session.replace(s);
+    }
+
+    pub fn vault(&self) -> Rc<Vault> {
+        self.0.vault.borrow().clone()
+    }
+
+    pub fn unlocked(&self) -> bool {
+        self.session().is_some_and(|s| s.unlocked())
+    }
+
+    pub fn item(&self, id: &str) -> Option<Item> {
+        self.vault().items.iter().find(|i| i.id == id).cloned()
+    }
+
+    /// Decrypts the vault again from the session (after unlock, sync or a change).
+    pub async fn refresh(&self) {
+        let Some(s) = self.session() else { return };
+        let r = rt::run(async move { tokio::task::spawn_blocking(move || s.vault()).await.map_err(anyhow::Error::from).and_then(|r| r) }).await;
+        match r {
+            Ok(v) => {
+                self.0.vault.replace(Rc::new(v));
+                self.changed(Changed::Vault);
+            }
+            Err(e) => self.toast(&crate::i18n::err(&e)),
+        }
+    }
+
+    /// Syncs with the server, then refreshes; errors show as a toast (the offline copy stays).
+    pub fn sync(&self, quiet: bool) {
+        let Some(s) = self.session() else { return };
+        if self.0.syncing.replace(true) {
+            return;
+        }
+        self.changed(Changed::Syncing);
+        let w = self.clone();
+        rt::spawn_local(async move {
+            let r = rt::run(async move { s.sync().await }).await;
+            w.0.syncing.set(false);
+            match r {
+                Ok(()) => {
+                    w.0.sync_error.replace(None);
+                    w.refresh().await;
+                    if !quiet {
+                        w.toast(t("Vault synced"));
+                    }
+                }
+                Err(e) => {
+                    let msg = crate::i18n::err(&e);
+                    w.0.sync_error.replace(Some(msg.clone()));
+                    if !quiet || msg.contains("log in again") {
+                        w.toast(&crate::i18n::f("Couldn't sync: {error}", &[("error", &msg)]));
+                    }
+                }
+            }
+            w.changed(Changed::Syncing);
+        });
+    }
+
+    /// The vault is open: show it.
+    pub fn show_vault(&self) {
+        self.0.nav.replace(&[crate::ui::home::page(self)]);
+        let w = self.clone();
+        rt::spawn_local(async move {
+            w.refresh().await;
+            crate::ui::lock::run_pending(&w);
+        });
+        if prefs::load().sync_on_unlock {
+            self.sync(true);
+        }
+    }
+
+    /// Locks: the keys and the decrypted vault leave memory, the lock screen covers everything.
+    pub fn lock(&self) {
+        if let Some(s) = self.session() {
+            s.lock();
+        }
+        self.0.vault.replace(Rc::new(Vault::default()));
+        crate::ui::clip::on_lock();
+        crate::ui::health::forget();
+        crate::ui::generator::forget_history();
+        self.0.nav.replace(&[crate::ui::lock::page(self)]);
+        self.changed(Changed::Vault);
+        crate::ui::quick::on_lock();
+    }
+
+    /// Logs out: everything about the account is deleted from this phone.
+    pub fn logout(&self) {
+        if let Some(s) = self.session() {
+            s.logout();
+        }
+        store::forget_all();
+        self.set_session(None);
+        self.0.vault.replace(Rc::new(Vault::default()));
+        crate::ui::clip::on_lock();
+        crate::ui::health::forget();
+        crate::ui::generator::forget_history();
+        self.0.nav.replace(&[crate::ui::login::page(self)]);
+        self.changed(Changed::Vault);
+        crate::ui::quick::on_lock();
+    }
+}

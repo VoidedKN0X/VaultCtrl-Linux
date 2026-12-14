@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Keys kept in the keyring (gnome-keyring through org.freedesktop.secrets), the Linux
-//! stand-in for the Android Keystore: the credentials key that encrypts saved API keys and
-//! passwords (KeystoreCrypto.kt), the data key for what the notification checks remember
-//! (DataKeyStore.kt), and the app lock's pepper and fingerprint keys (LockVault.kt).
-//! Each is 32 random bytes, made the first time and never replaced.
+//! Keys kept in the keyring (gnome-keyring through org.freedesktop.secrets): the data key that seals
+//! everything VaultCtrl writes to disk (the account, its tokens, the offline copy of the vault and
+//! the PIN-wrapped key), the fingerprint key (only used after fprintd reports a match) and the
+//! "never lock" key. Each is 32 random bytes, made the first time; test instances
+//! (VAULTCTRL_TEST=1) use their own items (application = com.vknxworks.VaultCtrl.Test).
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -14,17 +14,16 @@ use rand::RngCore;
 
 static CACHE: Mutex<Option<HashMap<&'static str, [u8; 32]>>> = Mutex::new(None);
 
-pub const CREDENTIALS: &str = "credentials-key";
 pub const DATA: &str = "data-key";
-pub const LOCK_PEPPER: &str = "lock-pepper";
-pub const LOCK_BIOMETRIC: &str = "lock-biometric";
+pub const BIOMETRIC: &str = "unlock-biometric";
+pub const AUTO: &str = "never-lock";
 
 fn attrs(kind: &str) -> HashMap<&str, &str> {
     HashMap::from([("application", crate::app_id()), ("kind", kind)])
 }
 
 fn label(kind: &str) -> String {
-    format!("PrintCtrl {kind}")
+    format!("VaultCtrl {kind}")
 }
 
 async fn keyring() -> Option<oo7::Keyring> {
@@ -52,10 +51,24 @@ pub fn get(kind: &'static str, create: bool) -> Option<[u8; 32]> {
     if let Some(k) = CACHE.lock().ok().and_then(|c| c.as_ref().and_then(|m| m.get(kind).copied())) {
         return Some(k);
     }
-    crate::debug(&format!("keys: asking the keyring for {kind}"));
+    if let Some(dir) = test_keys_dir() {
+        let path = dir.join(kind);
+        let key = std::fs::read(&path).ok().and_then(|b| <[u8; 32]>::try_from(b.as_slice()).ok()).or_else(|| {
+            create.then(|| {
+                let mut k = [0u8; 32];
+                rand::thread_rng().fill_bytes(&mut k);
+                let _ = std::fs::create_dir_all(&dir);
+                let _ = std::fs::write(&path, k);
+                k
+            })
+        })?;
+        if let Ok(mut c) = CACHE.lock() {
+            c.get_or_insert_with(HashMap::new).insert(kind, key);
+        }
+        return Some(key);
+    }
     let key = block(async move {
         let kr = keyring().await?;
-        crate::debug("keys: keyring open");
         if let Ok(items) = kr.search_items(&attrs(kind)).await {
             if let Some(item) = items.first() {
                 if let Ok(s) = item.secret().await {
@@ -77,7 +90,6 @@ pub fn get(kind: &'static str, create: bool) -> Option<[u8; 32]> {
         kr.create_item(&label(kind), &attrs(kind), v.into_bytes(), true).await.ok()?;
         Some(k)
     })?;
-    crate::debug("keys: got it");
     if let Ok(mut c) = CACHE.lock() {
         c.get_or_insert_with(HashMap::new).insert(kind, key);
     }
@@ -91,11 +103,24 @@ pub fn delete(kind: &'static str) {
             m.remove(kind);
         }
     }
+    if let Some(dir) = test_keys_dir() {
+        let _ = std::fs::remove_file(dir.join(kind));
+        return;
+    }
     block(async move {
         if let Some(kr) = keyring().await {
             let _ = kr.delete(&attrs(kind)).await;
         }
     });
+}
+
+/// Test instances on a machine without a usable keyring (headless checks on the PC):
+/// VAULTCTRL_TEST_KEYS_DIR keeps the keys as files there instead. Never in normal use.
+fn test_keys_dir() -> Option<std::path::PathBuf> {
+    if !crate::test_mode() {
+        return None;
+    }
+    std::env::var_os("VAULTCTRL_TEST_KEYS_DIR").map(std::path::PathBuf::from)
 }
 
 /// AES-256-GCM with a random 12-byte nonce in front.
@@ -124,20 +149,4 @@ pub fn unb64(s: &str) -> Option<Vec<u8>> {
     base64::engine::general_purpose::STANDARD.decode(s).ok()
 }
 
-/// A saved secret, encrypted with the credentials key ("" stays "").
-pub fn encrypt_secret(plain: &str) -> anyhow::Result<String> {
-    if plain.is_empty() {
-        return Ok(String::new());
-    }
-    let key = get(CREDENTIALS, true).ok_or_else(|| anyhow::anyhow!("{}", crate::i18n::t("Couldn't open the keyring to keep your logins safe.")))?;
-    Ok(b64(&seal(&key, plain.as_bytes())))
-}
 
-/// The saved secret; "" when it can't be decrypted.
-pub fn decrypt_secret(enc: &str) -> String {
-    if enc.is_empty() {
-        return String::new();
-    }
-    let Some(key) = get(CREDENTIALS, false) else { return String::new() };
-    unb64(enc).and_then(|d| open(&key, &d)).and_then(|p| String::from_utf8(p).ok()).unwrap_or_default()
-}

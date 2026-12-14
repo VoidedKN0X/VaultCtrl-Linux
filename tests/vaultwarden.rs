@@ -33,7 +33,7 @@ async fn login(server: &str, email: &str, password: &str) -> Session {
         Login::TwoFactor { providers, .. } => panic!("two-step login asked: {providers:?}"),
         Login::NewDevice => panic!("new device check"),
     };
-    let s = Session::from_login(p, ok, Arc::new(Mem)).expect("user key");
+    let s = Session::from_login(&p, ok, Arc::new(Mem)).expect("user key");
     s.sync().await.expect("sync");
     s
 }

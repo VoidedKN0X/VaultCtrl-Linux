@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! What VaultCtrl keeps on disk, every file sealed with AES-256-GCM under the data key from the
+//! keyring (~/.local/share/vaultctrl, mode 0600):
+//!
+//! - account.bin: server, e-mail, KDF settings and the account's keys (still encrypted with the
+//!   master key, as the server has them);
+//! - tokens.bin: the access and refresh tokens;
+//! - vault.bin: the last sync, the offline copy (its items still encrypted with the vault's keys);
+//! - unlock.bin: the user key wrapped by the PIN (Bitwarden's pinKeyEncryptedUserKey), by the
+//!   fingerprint key and, with "Never" as timeout, by the never-lock key; and the wrong-PIN count.
+//!
+//! A copy of these files without the keyring opens nothing, and the vault inside needs the master
+//! password (or PIN, fingerprint) on top.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::data::keys;
+use vaultcore::bw::api::Tokens;
+use vaultcore::bw::session::{Account, Store};
+
+/// Writes a file only its owner can read, atomically.
+pub fn write_private(path: &Path, data: &[u8]) {
+    use std::os::unix::fs::OpenOptionsExt;
+    if let Some(d) = path.parent() {
+        let _ = std::fs::create_dir_all(d);
+        let _ = std::fs::set_permissions(d, std::os::unix::fs::PermissionsExt::from_mode(0o700));
+    }
+    let tmp = path.with_extension("tmp");
+    let ok = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp).and_then(|mut f| f.write_all(data).and_then(|_| f.sync_all()));
+    if ok.is_ok() {
+        let _ = std::fs::rename(&tmp, path);
+    } else {
+        let _ = std::fs::remove_file(&tmp);
+    }
+}
+
+fn file(name: &str) -> PathBuf {
+    crate::data::prefs::data_dir().join(name)
+}
+
+fn save_sealed(name: &str, plain: &[u8]) -> bool {
+    let Some(k) = keys::get(keys::DATA, true) else { return false };
+    write_private(&file(name), &keys::seal(&k, plain));
+    true
+}
+
+fn load_sealed(name: &str) -> Option<zeroize::Zeroizing<Vec<u8>>> {
+    let data = std::fs::read(file(name)).ok()?;
+    let k = keys::get(keys::DATA, false)?;
+    keys::open(&k, &data).map(zeroize::Zeroizing::new)
+}
+
+pub fn has_account() -> bool {
+    file("account.bin").exists()
+}
+
+pub fn load_account() -> Option<Account> {
+    load_sealed("account.bin").and_then(|b| serde_json::from_slice(&b).ok())
+}
+
+pub fn load_tokens() -> Tokens {
+    load_sealed("tokens.bin").and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+pub fn load_cache() -> Value {
+    load_sealed("vault.bin").and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null)
+}
+
+/// Deletes everything about the account (logging out).
+pub fn forget_all() {
+    for f in ["account.bin", "tokens.bin", "vault.bin", "unlock.bin"] {
+        let p = file(f);
+        // Overwrite before removing, so the sealed bytes don't linger in place.
+        if let Ok(m) = std::fs::metadata(&p) {
+            let _ = std::fs::write(&p, vec![0u8; m.len() as usize]);
+        }
+        let _ = std::fs::remove_file(p);
+    }
+    keys::delete(keys::BIOMETRIC);
+    keys::delete(keys::AUTO);
+    if let Ok(mut m) = MEMORY_PIN.lock() {
+        *m = None;
+    }
+}
+
+pub struct Sealed;
+
+impl Store for Sealed {
+    fn save_account(&self, a: &Account) {
+        if let Ok(j) = serde_json::to_vec(a) {
+            save_sealed("account.bin", &j);
+        }
+    }
+    fn save_tokens(&self, t: &Tokens) {
+        if let Ok(j) = serde_json::to_vec(t) {
+            let j = zeroize::Zeroizing::new(j);
+            save_sealed("tokens.bin", &j);
+        }
+    }
+    fn save_cache(&self, v: &Value) {
+        if let Ok(j) = serde_json::to_vec(v) {
+            save_sealed("vault.bin", &j);
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------------ unlock state
+
+#[derive(Default, Serialize, Deserialize, Clone)]
+#[serde(default)]
+pub struct Unlock {
+    /// The user key wrapped by the PIN key (kept on disk only when the PIN works after a restart).
+    pub pin_protected: String,
+    pub pin_set: bool,
+    /// The PIN itself, encrypted with the user key, so a memory-only PIN key can be made again after
+    /// the master password was used (as Bitwarden does).
+    pub pin_encrypted: String,
+    pub pin_length: usize,
+    pub pin_failures: u32,
+    /// The user key sealed with the fingerprint key.
+    pub bio_wrapped: String,
+    /// The fingers enrolled in fprintd when fingerprint unlock was turned on.
+    pub bio_fingers: String,
+    /// The user key sealed with the never-lock key ("Never" as timeout).
+    pub auto_wrapped: String,
+    /// When the master password or PIN was last used (boot clock) and in which boot.
+    pub secret_used_at: i64,
+    pub secret_used_boot: String,
+}
+
+/// The PIN-wrapped key while it lives only in memory ("ask for the master password after a restart").
+static MEMORY_PIN: Mutex<Option<String>> = Mutex::new(None);
+
+pub fn unlock_state() -> Unlock {
+    load_sealed("unlock.bin").and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+pub fn save_unlock(u: &Unlock) {
+    if let Ok(j) = serde_json::to_vec(u) {
+        save_sealed("unlock.bin", &j);
+    }
+}
+
+pub fn update_unlock(f: impl FnOnce(&mut Unlock)) -> Unlock {
+    let mut u = unlock_state();
+    f(&mut u);
+    save_unlock(&u);
+    u
+}
+
+/// The PIN-wrapped user key, wherever it is kept now.
+pub fn pin_protected() -> Option<String> {
+    let u = unlock_state();
+    if !u.pin_set {
+        return None;
+    }
+    if !u.pin_protected.is_empty() {
+        return Some(u.pin_protected);
+    }
+    MEMORY_PIN.lock().ok().and_then(|m| m.clone())
+}
+
+pub fn set_pin_protected(wrapped: Option<String>, persistent: bool, length: usize, pin_encrypted: String) {
+    if let Ok(mut m) = MEMORY_PIN.lock() {
+        *m = if persistent { None } else { wrapped.clone() };
+    }
+    update_unlock(|u| {
+        u.pin_set = wrapped.is_some();
+        u.pin_length = if wrapped.is_some() { length } else { 0 };
+        u.pin_protected = if persistent { wrapped.unwrap_or_default() } else { String::new() };
+        u.pin_encrypted = pin_encrypted;
+        u.pin_failures = 0;
+    });
+}
+
+/// The memory-only PIN key, made again after a master password unlock.
+pub fn set_pin_memory(wrapped: String) {
+    if let Ok(mut m) = MEMORY_PIN.lock() {
+        *m = Some(wrapped);
+    }
+}
+
+/// Whether the PIN works after a restart (its key kept on disk).
+pub fn pin_persistent() -> bool {
+    !unlock_state().pin_protected.is_empty()
+}
+
+/// Whether the PIN can unlock now (set, and its key available: after a restart it may need the
+/// master password first).
+pub fn pin_available() -> bool {
+    pin_protected().is_some() && unlock_state().pin_failures < MAX_PIN_FAILURES
+}
+
+pub const MAX_PIN_FAILURES: u32 = 5;
+
+/// Milliseconds since boot, counting suspend.
+pub fn boot_ms() -> i64 {
+    std::fs::read_to_string("/proc/uptime").ok().and_then(|s| s.split_whitespace().next().and_then(|x| x.parse::<f64>().ok())).map(|s| (s * 1000.0) as i64).unwrap_or(0)
+}
+
+pub fn boot_id() -> String {
+    std::fs::read_to_string("/proc/sys/kernel/random/boot_id").map(|s| s.trim().to_string()).unwrap_or_default()
+}
+
+/// The master password or PIN was just used: the fingerprint may be used for the next 72 hours.
+pub fn mark_secret_used() {
+    update_unlock(|u| {
+        u.secret_used_at = boot_ms();
+        u.secret_used_boot = boot_id();
+        u.pin_failures = 0;
+    });
+}
+
+/// The fingerprint needs the master password or PIN after a phone restart and every 72 hours.
+pub fn fingerprint_allowed() -> bool {
+    let u = unlock_state();
+    let now = boot_ms();
+    !u.bio_wrapped.is_empty() && u.secret_used_at > 0 && u.secret_used_boot == boot_id() && now >= u.secret_used_at && now - u.secret_used_at < 72 * 3600 * 1000
+}
+
+pub fn wrap_with(kind: &'static str, user_key: &[u8]) -> Option<String> {
+    let k = keys::get(kind, true)?;
+    Some(keys::b64(&keys::seal(&k, user_key)))
+}
+
+pub fn unwrap_with(kind: &'static str, wrapped: &str) -> Option<zeroize::Zeroizing<Vec<u8>>> {
+    let k = keys::get(kind, false)?;
+    keys::open(&k, &keys::unb64(wrapped)?).map(zeroize::Zeroizing::new)
+}

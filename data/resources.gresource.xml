@@ -2,5 +2,8 @@
 <gresources>
   <gresource prefix="/com/vknxworks/VaultCtrl">
     <file alias="style.css">style.css</file>
+    <file preprocess="xml-stripblanks" alias="icons/scalable/actions/vaultctrl-card-symbolic.svg">icons/scalable/actions/vaultctrl-card-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="icons/scalable/actions/vaultctrl-key-symbolic.svg">icons/scalable/actions/vaultctrl-key-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="icons/scalable/actions/vaultctrl-vault-symbolic.svg">icons/scalable/actions/vaultctrl-vault-symbolic.svg</file>
   </gresource>
 </gresources>

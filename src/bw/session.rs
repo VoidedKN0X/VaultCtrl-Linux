@@ -62,7 +62,7 @@ pub trait Store: Send + Sync {
 
 /// Waiting between the master password and the server's yes: what the next try needs.
 pub struct Pending {
-    pub api: Api,
+    pub api: Arc<Api>,
     pub region: String,
     pub base: String,
     pub email: String,
@@ -76,7 +76,7 @@ impl Pending {
     /// Asks the server for the account's KDF, then derives the master key (slow: Tokio's blocking pool).
     pub async fn start(region: &str, base: &str, device_id: &str, device_name: &str, email: &str, password: Zeroizing<String>) -> anyhow::Result<Pending> {
         let urls = Urls::new(region, base)?;
-        let api = Api::new(urls, device_id, device_name);
+        let api = Arc::new(Api::new(urls, device_id, device_name));
         let (kdf, salt) = api.prelogin(email).await?;
         kdf.check().map_err(|e| anyhow!("{e}"))?;
         let s = salt.clone().unwrap_or_else(|| email.trim().to_lowercase());
@@ -103,7 +103,7 @@ impl Pending {
 }
 
 pub struct Session {
-    pub api: Api,
+    pub api: Arc<Api>,
     account: Mutex<Account>,
     keys: RwLock<Option<Arc<Keys>>>,
     raw: Mutex<Value>,
@@ -128,7 +128,7 @@ fn decrypt_org_keys(raw: &Value, user: &SymKey, private_key: Option<&str>) -> Ha
 impl Session {
     /// A session for a saved account (locked until one of the unlock methods succeeds).
     pub fn resume(account: Account, tokens: Tokens, cache: Value, store: Arc<dyn Store>, device_name: &str) -> Session {
-        let api = Api::new(account.urls.clone(), &account.device_id, device_name);
+        let api = Arc::new(Api::new(account.urls.clone(), &account.device_id, device_name));
         api.set_tokens(tokens);
         let s2 = store.clone();
         api.on_tokens(move |t| s2.save_tokens(t));
@@ -136,7 +136,7 @@ impl Session {
     }
 
     /// Finishes a password login: decrypts the user key with the master key and keeps the account.
-    pub fn from_login(p: Pending, ok: LoginOk, store: Arc<dyn Store>) -> anyhow::Result<Session> {
+    pub fn from_login(p: &Pending, ok: LoginOk, store: Arc<dyn Store>) -> anyhow::Result<Session> {
         let protected = ok.key.clone().ok_or_else(|| anyhow!("the server sent no account key (is this an SSO or key-connector account?)"))?;
         let user = crypto::decrypt_user_key(&p.master_key, &protected).map_err(|e| anyhow!("{e}"))?;
         let account = Account {
@@ -155,14 +155,14 @@ impl Session {
         store.save_tokens(&ok.tokens);
         let s2 = store.clone();
         p.api.on_tokens(move |t| s2.save_tokens(t));
-        let s = Session { api: p.api, account: Mutex::new(account), keys: RwLock::new(Some(Arc::new(Keys { user, orgs: HashMap::new() }))), raw: Mutex::new(Value::Null), store };
+        let s = Session { api: p.api.clone(), account: Mutex::new(account), keys: RwLock::new(Some(Arc::new(Keys { user, orgs: HashMap::new() }))), raw: Mutex::new(Value::Null), store };
         Ok(s)
     }
 
     /// Logs in with a personal API key; the master password still decrypts the vault.
     pub async fn from_api_key(region: &str, base: &str, device_id: &str, device_name: &str, client_id: &str, secret: &str, password: Zeroizing<String>, store: Arc<dyn Store>) -> anyhow::Result<Session> {
         let urls = Urls::new(region, base)?;
-        let api = Api::new(urls, device_id, device_name);
+        let api = Arc::new(Api::new(urls, device_id, device_name));
         let ok = match api.login_api_key(client_id, secret).await? {
             Login::Ok(ok) => ok,
             _ => bail!("the server asked for more than the API key"),

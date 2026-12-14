@@ -52,14 +52,14 @@ impl Keys {
     }
 }
 
-#[derive(Clone, Default, Debug, Zeroize, ZeroizeOnDrop)]
+#[derive(Clone, Default, Zeroize, ZeroizeOnDrop)]
 pub struct Uri {
     pub uri: String,
     /// None: the default (base domain); 0 domain, 1 host, 2 starts with, 3 exact, 4 regex, 5 never.
     pub match_type: Option<u8>,
 }
 
-#[derive(Clone, Default, Debug, Zeroize, ZeroizeOnDrop)]
+#[derive(Clone, Default, Zeroize, ZeroizeOnDrop)]
 pub struct Login {
     pub username: String,
     pub password: String,
@@ -70,7 +70,7 @@ pub struct Login {
     pub passkeys: usize,
 }
 
-#[derive(Clone, Default, Debug, Zeroize, ZeroizeOnDrop)]
+#[derive(Clone, Default, Zeroize, ZeroizeOnDrop)]
 pub struct Card {
     pub cardholder_name: String,
     pub brand: String,
@@ -80,7 +80,7 @@ pub struct Card {
     pub code: String,
 }
 
-#[derive(Clone, Default, Debug, Zeroize, ZeroizeOnDrop)]
+#[derive(Clone, Default, Zeroize, ZeroizeOnDrop)]
 pub struct Identity {
     pub title: String,
     pub first_name: String,
@@ -156,7 +156,7 @@ impl Identity {
     }
 }
 
-#[derive(Clone, Default, Debug, Zeroize, ZeroizeOnDrop)]
+#[derive(Clone, Default, Zeroize, ZeroizeOnDrop)]
 pub struct SshKey {
     pub private_key: String,
     pub public_key: String,
@@ -164,13 +164,13 @@ pub struct SshKey {
 }
 
 /// A field of a type VaultCtrl shows as a plain list (bank account, driver's licence, passport).
-#[derive(Clone, Default, Debug, Zeroize, ZeroizeOnDrop)]
+#[derive(Clone, Default, Zeroize, ZeroizeOnDrop)]
 pub struct Extra {
     pub key: String,
     pub value: String,
 }
 
-#[derive(Clone, Default, Debug, Zeroize, ZeroizeOnDrop)]
+#[derive(Clone, Default, Zeroize, ZeroizeOnDrop)]
 pub struct Field {
     pub name: String,
     pub value: String,
@@ -179,13 +179,13 @@ pub struct Field {
     pub linked_id: Option<u32>,
 }
 
-#[derive(Clone, Default, Debug, Zeroize, ZeroizeOnDrop)]
+#[derive(Clone, Default, Zeroize, ZeroizeOnDrop)]
 pub struct HistoryEntry {
     pub password: String,
     pub last_used: String,
 }
 
-#[derive(Clone, Default, Debug, Zeroize, ZeroizeOnDrop)]
+#[derive(Clone, Default, Zeroize, ZeroizeOnDrop)]
 pub struct Attachment {
     pub id: String,
     pub file_name: String,
@@ -195,7 +195,7 @@ pub struct Attachment {
     pub key: String,
 }
 
-#[derive(Clone, Default, Debug, Zeroize, ZeroizeOnDrop)]
+#[derive(Clone, Default, Zeroize, ZeroizeOnDrop)]
 pub struct Item {
     pub id: String,
     pub org_id: Option<String>,
@@ -304,7 +304,7 @@ pub struct Organization {
     pub enabled: bool,
 }
 
-#[derive(Clone, Default, Debug, Zeroize, ZeroizeOnDrop)]
+#[derive(Clone, Default, Zeroize, ZeroizeOnDrop)]
 pub struct Send {
     pub id: String,
     pub access_id: String,

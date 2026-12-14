@@ -1,0 +1,783 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Locking and unlocking, as in the Bitwarden apps: the master password, a PIN (Bitwarden's PIN
+//! unlock: the user key wrapped by a key the account's KDF makes from the PIN) or a fingerprint
+//! (fprintd; the user key sealed by a keyring key that's only used after a match). The vault locks
+//! after the time away set in Settings, when the phone locks, or by hand, and then its keys and
+//! everything decrypted leave memory.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::sync::Arc;
+
+use adw::prelude::*;
+use gtk::{gio, glib};
+use zeroize::Zeroizing;
+
+use crate::data::{keys, prefs, store};
+use crate::i18n::t;
+use crate::rt;
+use crate::ui::widgets::*;
+use crate::ui::window::Window;
+use vaultcore::bw::crypto::{self, SymKey};
+use vaultcore::bw::session::{self, Session};
+
+pub const PIN_MIN: usize = 4;
+pub const PIN_MAX: usize = 16;
+
+thread_local! {
+    static AWAY_SINCE: Cell<i64> = const { Cell::new(0) };
+    static EXPECT_AT: Cell<i64> = const { Cell::new(0) };
+    static TIMER: RefCell<Option<glib::SourceId>> = const { RefCell::new(None) };
+    static PENDING: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+fn now_ms() -> i64 {
+    glib::monotonic_time() / 1000
+}
+
+/// The app itself opens something else (file picker, browser): that trip doesn't count as leaving,
+/// unless it takes more than 5 minutes.
+pub fn expect_return() {
+    EXPECT_AT.with(|e| e.set(now_ms()));
+}
+
+fn any_window_active() -> bool {
+    crate::app::get().is_some_and(|a| a.windows().iter().any(|w| w.is_active()))
+}
+
+/// A VaultCtrl window gained or lost focus: start or stop the vault timeout.
+pub fn activity_changed() {
+    // Focus moves between our own windows through a moment with none active: look a bit later.
+    glib::timeout_add_local_once(std::time::Duration::from_millis(250), || {
+        let Some(w) = Window::current() else { return };
+        if any_window_active() {
+            AWAY_SINCE.with(|a| a.set(0));
+            TIMER.with(|t| {
+                if let Some(id) = t.borrow_mut().take() {
+                    id.remove();
+                }
+            });
+            return;
+        }
+        if !w.unlocked() || AWAY_SINCE.with(|a| a.get()) > 0 {
+            return;
+        }
+        AWAY_SINCE.with(|a| a.set(now_ms()));
+        let secs = prefs::load().vault_timeout;
+        if secs < 0 {
+            return;
+        }
+        let expect = EXPECT_AT.with(|e| e.replace(0));
+        let exempt = expect > 0 && now_ms() - expect < 5_000;
+        let secs = if exempt { secs.max(300) } else { secs };
+        let id = glib::timeout_add_seconds_local_once(secs.max(0) as u32, || {
+            TIMER.with(|t| t.borrow_mut().take());
+            if !any_window_active() {
+                timeout_now();
+            }
+        });
+        TIMER.with(|t| t.replace(Some(id)));
+    });
+}
+
+/// The vault timeout ran out: lock, or log out if that's the chosen action.
+fn timeout_now() {
+    let Some(w) = Window::current() else { return };
+    if !w.unlocked() {
+        return;
+    }
+    if prefs::load().timeout_action == "logout" {
+        w.logout();
+    } else {
+        w.lock();
+    }
+}
+
+/// Phosh's lock screen (org.gnome.ScreenSaver ActiveChanged) locks the vault too, when chosen.
+pub fn watch_phone_lock() {
+    gio::bus_get(gio::BusType::Session, gio::Cancellable::NONE, |c| {
+        let Ok(conn) = c else { return };
+        #[allow(deprecated)]
+        conn.signal_subscribe(None, Some("org.gnome.ScreenSaver"), Some("ActiveChanged"), Some("/org/gnome/ScreenSaver"), None, gio::DBusSignalFlags::NONE, |_, _, _, _, _, params| {
+            if params.get::<(bool,)>().is_some_and(|(on,)| on) && prefs::load().lock_with_phone {
+                if let Some(w) = Window::current() {
+                    if w.unlocked() {
+                        if prefs::load().timeout_action == "logout" && prefs::load().vault_timeout == 0 {
+                            w.logout();
+                        } else {
+                            w.lock();
+                        }
+                    }
+                }
+            }
+        });
+    });
+}
+
+/// Opens `target` now when unlocked, else right after unlocking (never on top of the lock screen).
+pub fn when_unlocked(w: &Window, target: &str) {
+    if w.unlocked() {
+        crate::ui::testhooks::open_target(w, target);
+    } else {
+        PENDING.with(|p| p.borrow_mut().push(target.to_string()));
+    }
+}
+
+pub fn run_pending(w: &Window) {
+    for t in PENDING.with(|p| p.take()) {
+        crate::ui::testhooks::open_target(w, &t);
+    }
+}
+
+// ---------------------------------------------------------------------------------------- unlocking
+
+fn session(w: &Window) -> Option<Arc<Session>> {
+    w.session()
+}
+
+/// "Never" as timeout: the user key comes back from the keyring at start.
+pub fn try_auto_unlock(w: &Window) -> bool {
+    if prefs::load().vault_timeout != -2 {
+        return false;
+    }
+    let u = store::unlock_state();
+    let (Some(s), false) = (session(w), u.auto_wrapped.is_empty()) else { return false };
+    let Some(bytes) = store::unwrap_with(keys::AUTO, &u.auto_wrapped) else { return false };
+    let Ok(k) = SymKey::from_bytes(&bytes) else { return false };
+    s.unlock_with_key(k).is_ok()
+}
+
+/// After any unlock: keep the helper copies of the key up to date.
+fn after_unlock(w: &Window, with_secret: bool) {
+    let Some(s) = session(w) else { return };
+    let Some(user) = s.user_key() else { return };
+    if with_secret {
+        store::mark_secret_used();
+    }
+    let u = store::unlock_state();
+    let p = prefs::load();
+    if p.vault_timeout == -2 {
+        if u.auto_wrapped.is_empty() {
+            if let Some(wr) = store::wrap_with(keys::AUTO, &user.to_bytes()) {
+                store::update_unlock(|x| x.auto_wrapped = wr);
+            }
+        }
+    } else if !u.auto_wrapped.is_empty() {
+        keys::delete(keys::AUTO);
+        store::update_unlock(|x| x.auto_wrapped.clear());
+    }
+    // A PIN that only lives in memory comes back once the master password was used (Bitwarden keeps
+    // the PIN itself encrypted with the user key for this).
+    if u.pin_set && store::pin_protected().is_none() && !u.pin_encrypted.is_empty() {
+        if let Ok(pin) = crypto::dec(&u.pin_encrypted, &user) {
+            let pin = Zeroizing::new(pin);
+            let a = s.account();
+            let user2 = user.clone();
+            rt::spawn_local(async move {
+                let r = rt::run(async move { tokio::task::spawn_blocking(move || session::pin_protect(&pin, &a, &user2)).await }).await;
+                if let Ok(Ok(wr)) = r {
+                    store::set_pin_memory(wr);
+                }
+            });
+        }
+    }
+}
+
+fn unlocked(w: &Window, with_secret: bool) {
+    after_unlock(w, with_secret);
+    AWAY_SINCE.with(|a| a.set(0));
+    crate::ui::quick::on_unlock();
+    w.show_vault();
+}
+
+/// Just logged in with the master password: open the vault and sync it.
+pub fn logged_in(w: &Window) {
+    unlocked(w, true);
+    if !prefs::load().sync_on_unlock {
+        w.sync(true);
+    }
+}
+
+/// Unlock with the master password (slow KDF, off the main thread). `done(error)`.
+pub fn unlock_password(w: &Window, password: Zeroizing<String>, done: impl Fn(Option<String>) + 'static) {
+    let Some(s) = session(w) else { return };
+    let w = w.clone();
+    rt::spawn_local(async move {
+        let r = rt::run(async move { tokio::task::spawn_blocking(move || s.unlock_with_password(&password)).await }).await;
+        match r {
+            Ok(Ok(())) => {
+                done(None);
+                unlocked(&w, true);
+            }
+            Ok(Err(_)) => done(Some(t("Wrong master password").into())),
+            Err(e) => done(Some(e.to_string())),
+        }
+    });
+}
+
+/// Unlock with the PIN. After 5 wrong PINs the master password is needed.
+pub fn unlock_pin(w: &Window, pin: Zeroizing<String>, done: impl Fn(Option<String>) + 'static) {
+    let (Some(s), Some(wrapped)) = (session(w), store::pin_protected()) else {
+        done(Some(t("Use your master password").into()));
+        return;
+    };
+    let w = w.clone();
+    rt::spawn_local(async move {
+        let s2 = s.clone();
+        let r = rt::run(async move {
+            tokio::task::spawn_blocking(move || {
+                let a = s2.account();
+                session::pin_unlock(&pin, &a, &wrapped).and_then(|k| s2.unlock_with_key(k))
+            })
+            .await
+        })
+        .await;
+        match r {
+            Ok(Ok(())) => {
+                done(None);
+                unlocked(&w, true);
+            }
+            _ => {
+                let u = store::update_unlock(|u| u.pin_failures += 1);
+                let left = store::MAX_PIN_FAILURES.saturating_sub(u.pin_failures);
+                done(Some(if left == 0 { t("Too many wrong PINs. Unlock with your master password.").to_string() } else { crate::i18n::plural(left as i64, "Wrong PIN. {n} try left.", "Wrong PIN. {n} tries left.", &[]) }));
+            }
+        }
+    });
+}
+
+pub async fn unlock_fingerprint(w: &Window) -> Result<(), String> {
+    let Some(s) = session(w) else { return Err(String::new()) };
+    let u = store::unlock_state();
+    if fingers().await.as_deref() != Some(u.bio_fingers.as_str()) {
+        disable_fingerprint();
+        return Err(t("A fingerprint was added or removed. Unlock with your master password or PIN, then turn fingerprint unlock on again.").into());
+    }
+    if !verify_fingerprint().await {
+        return Err(t("Couldn't unlock with your fingerprint.").into());
+    }
+    let key = store::unwrap_with(keys::BIOMETRIC, &u.bio_wrapped).and_then(|b| SymKey::from_bytes(&b).ok()).ok_or_else(|| t("Fingerprint unlock isn't set up any more.").to_string())?;
+    s.unlock_with_key(key).map_err(|e| crate::i18n::err(&e))?;
+    unlocked(w, false);
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------- PIN and fingerprint settings
+
+/// Turns PIN unlock on. `persistent`: the PIN also works after VaultCtrl restarts.
+pub fn enable_pin(w: &Window, pin: Zeroizing<String>, persistent: bool, done: impl Fn(bool) + 'static) {
+    let Some(s) = session(w) else { return };
+    let Some(user) = s.user_key() else { return };
+    let len = pin.len();
+    let enc_pin = crypto::enc(&pin, &user);
+    rt::spawn_local(async move {
+        let a = s.account();
+        let r = rt::run(async move { tokio::task::spawn_blocking(move || session::pin_protect(&pin, &a, &user)).await }).await;
+        match r {
+            Ok(Ok(wrapped)) => {
+                store::set_pin_protected(Some(wrapped), persistent, len, enc_pin);
+                done(true);
+            }
+            _ => done(false),
+        }
+    });
+}
+
+pub fn disable_pin() {
+    store::set_pin_protected(None, false, 0, String::new());
+}
+
+pub fn disable_fingerprint() {
+    keys::delete(keys::BIOMETRIC);
+    store::update_unlock(|u| {
+        u.bio_wrapped.clear();
+        u.bio_fingers.clear();
+    });
+}
+
+/// Turns fingerprint unlock on after a fingerprint match.
+pub async fn enable_fingerprint(w: &Window) -> Result<(), String> {
+    let s = session(w).ok_or_default()?;
+    let user = s.user_key().ok_or_default()?;
+    if !fingerprint_available().await {
+        return Err(t("Set up a fingerprint on this phone first").into());
+    }
+    if !verify_fingerprint().await {
+        return Err(t("Couldn't set up fingerprint unlock").into());
+    }
+    keys::delete(keys::BIOMETRIC);
+    let wrapped = store::wrap_with(keys::BIOMETRIC, &user.to_bytes()).ok_or_else(|| t("Couldn't open the keyring.").to_string())?;
+    let fingers = fingers().await.unwrap_or_default();
+    store::update_unlock(|u| {
+        u.bio_wrapped = wrapped;
+        u.bio_fingers = fingers;
+    });
+    store::mark_secret_used();
+    Ok(())
+}
+
+trait OrDefault<T> {
+    fn ok_or_default(self) -> Result<T, String>;
+}
+impl<T> OrDefault<T> for Option<T> {
+    fn ok_or_default(self) -> Result<T, String> {
+        self.ok_or_else(|| t("The vault is locked").to_string())
+    }
+}
+
+// ---------------------------------------------------------------------------------------- the lock screen
+
+fn dots(b: &gtk::Box, n: usize, max: usize) {
+    clear(b);
+    for i in 0..max.max(n).max(PIN_MIN) {
+        let d = gtk::Box::builder().css_classes(["pin-dot"]).build();
+        if i < n {
+            d.add_css_class("filled");
+        }
+        b.append(&d);
+    }
+}
+
+fn shake(w: &impl IsA<gtk::Widget>) {
+    let w = w.clone().upcast::<gtk::Widget>();
+    let start = glib::monotonic_time();
+    glib::timeout_add_local(std::time::Duration::from_millis(16), move || {
+        let s = (glib::monotonic_time() - start) as f64 / 1000.0;
+        let x = (s / 30.0 * std::f64::consts::PI).sin() * 14.0 * (1.0 - s / 250.0).max(0.0);
+        w.set_margin_start(x.max(0.0) as i32);
+        w.set_margin_end((-x).max(0.0) as i32);
+        if s > 250.0 {
+            w.set_margin_start(0);
+            w.set_margin_end(0);
+            return glib::ControlFlow::Break;
+        }
+        glib::ControlFlow::Continue
+    });
+    crate::app::haptic("button-pressed");
+}
+
+/// The PIN pad: digits, delete, and OK once long enough. `submit(pin)`.
+fn pin_pad(len: usize, submit: Rc<dyn Fn(Zeroizing<String>)>) -> (gtk::Box, gtk::Box, Rc<RefCell<Zeroizing<String>>>) {
+    let root = vbox(14);
+    root.set_halign(gtk::Align::Center);
+    let dots_box = gtk::Box::builder().spacing(10).halign(gtk::Align::Center).margin_top(6).margin_bottom(6).build();
+    dots_box.set_size_request(-1, 16);
+    root.append(&dots_box);
+    let pin: Rc<RefCell<Zeroizing<String>>> = Rc::new(RefCell::new(Zeroizing::new(String::new())));
+    dots(&dots_box, 0, len);
+    let keys_grid = gtk::Grid::builder().row_spacing(10).column_spacing(14).halign(gtk::Align::Center).build();
+    let ok = gtk::Button::builder().label(t("Unlock")).css_classes(["pill-button"]).halign(gtk::Align::Center).visible(false).build();
+    let changed: Rc<dyn Fn()> = {
+        let (pin, dots_box, ok, submit) = (pin.clone(), dots_box.clone(), ok.clone(), submit.clone());
+        Rc::new(move || {
+            let n = pin.borrow().len();
+            dots(&dots_box, n, len);
+            ok.set_visible(n >= PIN_MIN && n != len);
+            if len > 0 && n == len {
+                let p = Zeroizing::new(pin.borrow().to_string());
+                submit(p);
+            }
+        })
+    };
+    for (i, k) in ["1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "⌫"].iter().enumerate() {
+        if k.is_empty() {
+            continue;
+        }
+        let b = gtk::Button::builder().label(*k).css_classes(["pin-key"]).build();
+        if *k == "⌫" {
+            b.set_tooltip_text(Some(t("Delete")));
+            b.add_css_class("flat");
+        }
+        let (pin, changed, k) = (pin.clone(), changed.clone(), k.to_string());
+        b.connect_clicked(move |_| {
+            {
+                let mut p = pin.borrow_mut();
+                if k == "⌫" {
+                    p.pop();
+                } else if p.len() < PIN_MAX {
+                    p.push_str(&k);
+                }
+            }
+            changed();
+        });
+        keys_grid.attach(&b, (i % 3) as i32, (i / 3) as i32, 1, 1);
+    }
+    root.append(&keys_grid);
+    {
+        let (pin, submit) = (pin.clone(), submit.clone());
+        ok.connect_clicked(move |_| {
+            let p = Zeroizing::new(pin.borrow().to_string());
+            if p.len() >= PIN_MIN {
+                submit(p);
+            }
+        });
+    }
+    root.append(&ok);
+    // A keyboard works too.
+    let key = gtk::EventControllerKey::new();
+    {
+        let (pin, changed, ok) = (pin.clone(), changed.clone(), ok.clone());
+        key.connect_key_pressed(move |_, k, _, _| {
+            if let Some(c) = k.to_unicode().filter(|c| c.is_ascii_digit()) {
+                if pin.borrow().len() < PIN_MAX {
+                    pin.borrow_mut().push(c);
+                }
+                changed();
+                return glib::Propagation::Stop;
+            }
+            if k == gtk::gdk::Key::BackSpace {
+                pin.borrow_mut().pop();
+                changed();
+                return glib::Propagation::Stop;
+            }
+            if k == gtk::gdk::Key::Return || k == gtk::gdk::Key::KP_Enter {
+                ok.emit_clicked();
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+    }
+    root.add_controller(key);
+    root.set_focusable(true);
+    root.connect_map(|r| {
+        let r = r.clone();
+        glib::idle_add_local_once(move || {
+            r.grab_focus();
+        });
+    });
+    (root, dots_box, pin)
+}
+
+/// The unlock form (used by the lock page and the quick window): master password or PIN, fingerprint.
+pub fn unlock_view(w: &Window, compact: bool) -> gtk::Box {
+    let root = vbox(14);
+    root.set_valign(gtk::Align::Center);
+    root.set_margin_top(24);
+    root.set_margin_bottom(24);
+    root.set_margin_start(20);
+    root.set_margin_end(20);
+    let a = w.session().map(|s| s.account()).unwrap_or_default();
+    if !compact {
+        let badge = icon("system-lock-screen-symbolic", 30, &["lock-badge"]);
+        badge.set_halign(gtk::Align::Center);
+        root.append(&badge);
+        root.append(&gtk::Label::builder().label("VKNXWORKS · CTRL").css_classes(["lock-brand"]).build());
+    }
+    root.append(&gtk::Label::builder().label(t("Your vault is locked")).css_classes(["title-1"]).wrap(true).justify(gtk::Justification::Center).build());
+    let host = url::Url::parse(&a.urls.vault).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default();
+    root.append(&gtk::Label::builder().label(format!("{} · {}", a.email, host)).css_classes(["ctrl-meta"]).wrap(true).justify(gtk::Justification::Center).build());
+    let message = gtk::Label::builder().wrap(true).justify(gtk::Justification::Center).max_width_chars(32).css_classes(["dim-label"]).build();
+    root.append(&message);
+    let set_msg: Rc<dyn Fn(&str, bool)> = {
+        let m = message.clone();
+        Rc::new(move |text: &str, err: bool| {
+            m.set_label(text);
+            if err { m.add_css_class("error-text") } else { m.remove_css_class("error-text") }
+            m.set_visible(!text.is_empty());
+        })
+    };
+    let stack = gtk::Stack::builder().transition_type(gtk::StackTransitionType::Crossfade).vhomogeneous(false).build();
+    root.append(&stack);
+
+    // The master password.
+    let pw_box = vbox(12);
+    let entry = password_entry(t("Master password"));
+    entry.add_css_class("card");
+    entry.set_width_request(280);
+    pw_box.append(&entry);
+    let go = primary(t("Unlock"));
+    pw_box.append(&go);
+    let busy = Rc::new(Cell::new(false));
+    let submit_pw: Rc<dyn Fn()> = {
+        let (w, entry, go, busy, set_msg) = (w.clone(), entry.clone(), go.clone(), busy.clone(), set_msg.clone());
+        Rc::new(move || {
+            let p = Zeroizing::new(entry.text().to_string());
+            if p.is_empty() || busy.replace(true) {
+                return;
+            }
+            go.set_sensitive(false);
+            set_msg(t("Unlocking…"), false);
+            let (entry, go, busy, set_msg, e2) = (entry.clone(), go.clone(), busy.clone(), set_msg.clone(), entry.clone());
+            unlock_password(&w, p, move |err| {
+                busy.set(false);
+                go.set_sensitive(true);
+                entry.set_text("");
+                match err {
+                    Some(e) => {
+                        set_msg(&e, true);
+                        shake(&e2);
+                    }
+                    None => set_msg("", false),
+                }
+            });
+        })
+    };
+    {
+        let s = submit_pw.clone();
+        go.connect_clicked(move |_| s());
+        let s = submit_pw.clone();
+        entry.connect_activate(move |_| s());
+    }
+    stack.add_named(&pw_box, Some("password"));
+
+    // The PIN.
+    let u = store::unlock_state();
+    let pin_len = u.pin_length;
+    let pad_holder = vbox(0);
+    {
+        let (w2, set_msg2, holder) = (w.clone(), set_msg.clone(), pad_holder.clone());
+        let pad_ref: Rc<RefCell<Option<(gtk::Box, Rc<RefCell<Zeroizing<String>>>)>>> = Rc::new(RefCell::new(None));
+        let pr = pad_ref.clone();
+        let stack2 = stack.clone();
+        let submit: Rc<dyn Fn(Zeroizing<String>)> = Rc::new(move |pin| {
+            set_msg2(t("Unlocking…"), false);
+            let (set_msg3, pr2, stack3) = (set_msg2.clone(), pr.clone(), stack2.clone());
+            unlock_pin(&w2, pin, move |err| {
+                if let Some((dots_box, pin)) = pr2.borrow().as_ref() {
+                    pin.borrow_mut().clear();
+                    dots(dots_box, 0, pin_len);
+                    if err.is_some() {
+                        shake(dots_box);
+                    }
+                }
+                match err {
+                    Some(e) => {
+                        set_msg3(&e, true);
+                        if !store::pin_available() {
+                            stack3.set_visible_child_name("password");
+                        }
+                    }
+                    None => set_msg3("", false),
+                }
+            });
+        });
+        let (pad, dots_box, pin) = pin_pad(pin_len, submit);
+        pad_ref.replace(Some((dots_box, pin)));
+        holder.append(&pad);
+    }
+    stack.add_named(&pad_holder, Some("pin"));
+    let use_pw = gtk::Button::builder().label(t("Use master password")).css_classes(["flat"]).halign(gtk::Align::Center).build();
+    let use_pin = gtk::Button::builder().label(t("Use PIN")).css_classes(["flat"]).halign(gtk::Align::Center).build();
+    let pin_ok = store::pin_available();
+    stack.set_visible_child_name(if pin_ok { "pin" } else { "password" });
+    use_pw.set_visible(pin_ok);
+    use_pin.set_visible(false);
+    {
+        let (st, a, b, e) = (stack.clone(), use_pw.clone(), use_pin.clone(), entry.clone());
+        use_pw.connect_clicked(move |_| {
+            st.set_visible_child_name("password");
+            a.set_visible(false);
+            b.set_visible(store::pin_available());
+            e.grab_focus();
+        });
+        let (st, a, b) = (stack.clone(), use_pw.clone(), use_pin.clone());
+        use_pin.connect_clicked(move |_| {
+            st.set_visible_child_name("pin");
+            b.set_visible(false);
+            a.set_visible(true);
+        });
+    }
+    if !pin_ok && u.pin_set {
+        set_msg(if u.pin_failures >= store::MAX_PIN_FAILURES { t("Too many wrong PINs. Unlock with your master password.") } else { t("Enter your master password once after VaultCtrl restarts; then the PIN works again.") }, false);
+    }
+    // The fingerprint.
+    let finger = gtk::Button::builder().css_classes(["outline-button"]).halign(gtk::Align::Center).build();
+    finger.set_child(Some(&adw::ButtonContent::builder().icon_name("auth-fingerprint-symbolic").label(t("Use fingerprint")).build()));
+    let bio = store::fingerprint_allowed();
+    finger.set_visible(bio);
+    let ask_finger: Rc<dyn Fn()> = {
+        let (w, finger, set_msg) = (w.clone(), finger.clone(), set_msg.clone());
+        Rc::new(move || {
+            if !finger.is_sensitive() || w.unlocked() {
+                return;
+            }
+            finger.set_sensitive(false);
+            set_msg(t("Touch the fingerprint sensor"), false);
+            let (w, finger, set_msg) = (w.clone(), finger.clone(), set_msg.clone());
+            rt::spawn_local(async move {
+                let r = unlock_fingerprint(&w).await;
+                finger.set_sensitive(true);
+                if let Err(e) = r {
+                    set_msg(&e, true);
+                    finger.set_visible(store::fingerprint_allowed());
+                }
+            });
+        })
+    };
+    {
+        let a = ask_finger.clone();
+        finger.connect_clicked(move |_| a());
+    }
+    if bio && !u.bio_wrapped.is_empty() {
+        // Offered straight away, once on screen.
+        let a = ask_finger.clone();
+        root.connect_map(move |_| {
+            let a = a.clone();
+            glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || a());
+        });
+    } else if !u.bio_wrapped.is_empty() && !pin_ok {
+        set_msg(t("Your master password is needed after the phone restarts and every 72 hours; then the fingerprint works again."), false);
+    }
+    let bottom = vbox(4);
+    bottom.set_halign(gtk::Align::Center);
+    bottom.append(&finger);
+    bottom.append(&use_pw);
+    bottom.append(&use_pin);
+    if !compact {
+        let out = gtk::Button::builder().label(t("Log out")).css_classes(["flat"]).build();
+        let w2 = w.clone();
+        out.connect_clicked(move |_| {
+            let w3 = w2.clone();
+            confirm(w2.widget(), t("Log out?"), Some(t("VaultCtrl forgets this account and its offline copy on this phone. Your vault stays on the server.")), t("Log out"), true, move || w3.logout());
+        });
+        bottom.append(&out);
+    }
+    root.append(&bottom);
+    if !pin_ok {
+        root.connect_map(move |_| {
+            let e = entry.clone();
+            glib::idle_add_local_once(move || {
+                e.grab_focus();
+            });
+        });
+    }
+    root
+}
+
+pub fn page(w: &Window) -> adw::NavigationPage {
+    let view = unlock_view(w, false);
+    let clamp = adw::Clamp::builder().maximum_size(420).child(&view).build();
+    let sw = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&clamp).build();
+    let tv = adw::ToolbarView::new();
+    let hb = adw::HeaderBar::builder().show_title(false).css_classes(["home-top"]).build();
+    hb.pack_start(&gtk::Label::builder().label("VaultCtrl").css_classes(["wordmark"]).build());
+    tv.add_top_bar(&hb);
+    tv.set_content(Some(&sw));
+    adw::NavigationPage::builder().title(t("Locked")).tag("lock").can_pop(false).child(&tv).build()
+}
+
+/// The keyring couldn't be opened (VaultCtrl's files are sealed with a key kept there).
+pub fn keyring_page(w: &Window) -> adw::NavigationPage {
+    let b = message_view("dialog-warning-symbolic", t("Couldn't open the keyring"), Some(t("VaultCtrl seals its files with a key kept in the keyring (gnome-keyring). Unlock the keyring, then try again.")));
+    let retry = gtk::Button::builder().label(t("Try again")).css_classes(["pill-button"]).halign(gtk::Align::Center).build();
+    retry.connect_clicked(|_| crate::restart_first_screen());
+    b.append(&retry);
+    let tv = adw::ToolbarView::new();
+    tv.add_top_bar(&adw::HeaderBar::builder().show_title(false).build());
+    tv.set_content(Some(&b));
+    let _ = w;
+    adw::NavigationPage::builder().title("VaultCtrl").tag("keyring").can_pop(false).child(&tv).build()
+}
+
+/// Asks for the master password again before showing or copying an item's secrets ("Master password
+/// re-prompt"). `then` runs after the right password.
+pub fn reprompt(w: &Window, then: impl Fn() + 'static) {
+    let d = adw::AlertDialog::new(Some(t("Confirm it's you")), Some(t("This item is protected. Enter your master password to continue.")));
+    let entry = password_entry(t("Master password"));
+    let err = label("", &["error-text", "caption"]);
+    err.set_visible(false);
+    let b = vbox(6);
+    b.append(&entry);
+    b.append(&err);
+    d.set_extra_child(Some(&b));
+    d.add_responses(&[("cancel", t("Cancel")), ("ok", t("Continue"))]);
+    d.set_response_appearance("ok", adw::ResponseAppearance::Suggested);
+    d.set_default_response(Some("ok"));
+    d.set_close_response("cancel");
+    d.set_response_enabled("ok", true);
+    let then = Rc::new(then);
+    let (w2, e2, err2) = (w.clone(), entry.clone(), err.clone());
+    let d2 = d.clone();
+    // Keep the dialog open while checking.
+    d.connect_response(Some("ok"), move |_, _| {
+        let Some(s) = w2.session() else { return };
+        let p = Zeroizing::new(e2.text().to_string());
+        let (then, err2, d3) = (then.clone(), err2.clone(), d2.clone());
+        rt::spawn_local(async move {
+            let ok = rt::run(async move { tokio::task::spawn_blocking(move || s.check_password(&p).is_ok()).await.unwrap_or(false) }).await;
+            if ok {
+                d3.close();
+                then();
+            } else {
+                err2.set_label(t("Wrong master password"));
+                err2.set_visible(true);
+                d3.present(None::<&gtk::Widget>);
+            }
+        });
+    });
+    d.present(Some(w.widget()));
+    glib::idle_add_local_once(move || {
+        entry.grab_focus();
+    });
+}
+
+// ---------------------------------------------------------------------------------------- fprintd
+
+fn fprint_call(conn: &gio::DBusConnection, path: &str, iface: &str, method: &str, args: Option<&glib::Variant>) -> impl std::future::Future<Output = Result<glib::Variant, glib::Error>> {
+    conn.call_future(Some("net.reactivated.Fprint"), path, iface, method, args, None, gio::DBusCallFlags::NONE, 5000)
+}
+
+async fn device() -> Option<(gio::DBusConnection, String)> {
+    let conn = gio::bus_get_future(gio::BusType::System).await.ok()?;
+    let dev = fprint_call(&conn, "/net/reactivated/Fprint/Manager", "net.reactivated.Fprint.Manager", "GetDefaultDevice", None).await.ok()?;
+    let (path,) = dev.get::<(glib::variant::ObjectPath,)>()?;
+    Some((conn, path.as_str().to_string()))
+}
+
+/// The fingers enrolled for this user (sorted, comma-separated); None without fprintd or a reader.
+pub async fn fingers() -> Option<String> {
+    let (conn, path) = device().await?;
+    let user = glib::user_name().to_string_lossy().to_string();
+    let v = fprint_call(&conn, &path, "net.reactivated.Fprint.Device", "ListEnrolledFingers", Some(&(user,).to_variant())).await.ok();
+    let mut list: Vec<String> = v.and_then(|v| v.get::<(Vec<String>,)>()).map(|(l,)| l).unwrap_or_default();
+    list.sort();
+    Some(list.join(","))
+}
+
+pub async fn fingerprint_available() -> bool {
+    fingers().await.is_some_and(|f| !f.is_empty())
+}
+
+/// One fingerprint check through fprintd (net.reactivated.Fprint): true on a match.
+pub async fn verify_fingerprint() -> bool {
+    let Some((conn, path)) = device().await else { return false };
+    let iface = "net.reactivated.Fprint.Device";
+    let user = glib::user_name().to_string_lossy().to_string();
+    if fprint_call(&conn, &path, iface, "Claim", Some(&(user,).to_variant())).await.is_err() {
+        return false;
+    }
+    let (tx, rx) = async_channel::bounded::<bool>(1);
+    #[allow(deprecated)]
+    let sub = conn.signal_subscribe(Some("net.reactivated.Fprint"), Some(iface), Some("VerifyStatus"), Some(&path), None, gio::DBusSignalFlags::NONE, move |_, _, _, _, _, params| {
+        if let Some((result, done)) = params.get::<(String, bool)>() {
+            if done || result == "verify-match" {
+                let _ = tx.try_send(result == "verify-match");
+            }
+        }
+    });
+    let started = fprint_call(&conn, &path, iface, "VerifyStart", Some(&("any",).to_variant())).await.is_ok();
+    let ok = if started {
+        match futures_util::future::select(Box::pin(rx.recv()), Box::pin(glib::timeout_future_seconds(30))).await {
+            futures_util::future::Either::Left((Ok(v), _)) => v,
+            _ => false,
+        }
+    } else {
+        false
+    };
+    #[allow(deprecated)]
+    conn.signal_unsubscribe(sub);
+    let _ = fprint_call(&conn, &path, iface, "VerifyStop", None).await;
+    let _ = fprint_call(&conn, &path, iface, "Release", None).await;
+    ok
+}
+
+/// The text for the vault timeout setting.
+pub fn timeout_label(secs: i64) -> String {
+    match secs {
+        0 => t("Immediately").into(),
+        -1 => t("When VaultCtrl restarts").into(),
+        -2 => t("Never").into(),
+        s if s < 3600 => crate::i18n::plural(s / 60, "{n} minute", "{n} minutes", &[]),
+        s => crate::i18n::plural(s / 3600, "{n} hour", "{n} hours", &[]),
+    }
+}
