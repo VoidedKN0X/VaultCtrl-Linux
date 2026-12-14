@@ -134,6 +134,9 @@ pub fn page(w: &Window) -> adw::NavigationPage {
     bar_blur.set_halign(gtk::Align::Center);
     bar_blur.set_valign(gtk::Align::End);
     overlay.add_overlay(&bar_blur);
+    // VAULTCTRL_TEST_FRAMES=<s> (test builds): measures scrolling under the bar.
+    #[cfg(feature = "testhooks")]
+    crate::ui::frametest::schedule(&stack, "VAULTCTRL_TEST_FRAMES");
     STACK.with(|s| s.replace(Some(stack.clone())));
     // For checking screens on a device: VAULTCTRL_TAB=vault|send|generator|settings.
     if let Ok(t) = crate::hook!("VAULTCTRL_TAB") {

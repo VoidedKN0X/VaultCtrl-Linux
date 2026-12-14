@@ -24,6 +24,8 @@
 //! back to the solid bar (the `solid` CSS class on the bar). Test builds (`testhooks` feature):
 //! `CTRL_BLUR=0` (no blur), `CTRL_BLUR_RADIUS=<dp>`, `CTRL_BLUR_DOWNSCALE=<n>`.
 //!
+//! Canonical version: see CHANGES in the shared canonical-blur folder (this is v3).
+//!
 //! Reusable and identical in every Ctrl app: `BlurBar::new(&bar, &content, 999.0, false)`; style
 //! `.solid` on the bar for the fallback.
 
@@ -58,12 +60,14 @@ pub fn gsk_radius(radius: f32) -> f32 {
 
 /// The app's own blur radius in dp, when its Android bar blurs by another amount than [RADIUS]
 /// (e.g. a 20 dp composer). Call before the bars first draw.
+#[allow(dead_code)]
 pub fn set_radius(r: f32) {
     APP_RADIUS.with(|a| a.set(r.max(0.0)));
 }
 
 /// The window background (red, green, blue, 0..1) the page is drawn on, laid under the page inside
 /// the blur (HazeStyle's backgroundColor), for pages that don't carry the `ctrl-blur-source` style.
+#[allow(dead_code)]
 pub fn set_backdrop(r: f32, g: f32, b: f32) {
     BACKDROP.with(|c| c.set(Some((r, g, b))));
     for b in bars() {
@@ -97,8 +101,9 @@ fn downscale() -> f32 {
     D.with(|d| *d)
 }
 
-/// A frame slower than this (ms, the median over a run of frames while the bar redraws) turns the
-/// blur off for the rest of the session.
+/// Frames slower than this (ms, the median interval over a run of frames while the bar redraws)
+/// turn the blur off for the rest of the session, but only when making a frame itself also costs
+/// more than half of it: a slow timer animation under the bar (20 fps) isn't slow drawing.
 const SLOW_MS: f64 = 28.0;
 
 mod imp {
@@ -111,8 +116,10 @@ mod imp {
         pub corner: Cell<f32>,
         /// The shape is the child's first child (a slot that holds the real bar, or nothing).
         pub slot: Cell<bool>,
-        pub frames: RefCell<Vec<i64>>,
+        /// (time since the last frame, time this frame took to make), in µs.
+        pub frames: RefCell<Vec<(i64, i64)>>,
         pub last_frame: Cell<i64>,
+        pub paint_start: Cell<i64>,
         pub dirty: Cell<bool>,
         /// The blurred strip (small) and where it goes (bar coordinates).
         pub cache: RefCell<Option<(gdk::Texture, graphene::Rect)>>,
@@ -176,6 +183,12 @@ mod imp {
             // Slow frames while blurring: off. (after-paint, not a tick callback: that would keep
             // the frame clock running all the time.)
             if let Some(clock) = obj.frame_clock() {
+                let w = obj.downgrade();
+                clock.connect_before_paint(move |_| {
+                    if let Some(b) = w.upgrade() {
+                        b.imp().paint_start.set(glib::monotonic_time());
+                    }
+                });
                 let w = obj.downgrade();
                 clock.connect_after_paint(move |clock| {
                     if let Some(b) = w.upgrade() {
@@ -282,15 +295,20 @@ impl BlurBar {
         if !imp.dirty.replace(false) || last <= 0 || now - last > 100_000 || !self.active() {
             return;
         }
+        let start = imp.paint_start.get();
+        let cost = if start > 0 { (glib::monotonic_time() - start).max(0) } else { 0 };
         let mut f = imp.frames.borrow_mut();
-        f.push(now - last);
+        f.push((now - last, cost));
         if f.len() >= 90 {
-            let mut v = f.clone();
-            v.sort_unstable();
-            let median = v[v.len() / 2] as f64 / 1000.0;
+            let median = |mut v: Vec<i64>| {
+                v.sort_unstable();
+                v[v.len() / 2] as f64 / 1000.0
+            };
+            let interval = median(f.iter().map(|x| x.0).collect());
+            let paint = median(f.iter().map(|x| x.1).collect());
             f.clear();
-            if median > SLOW_MS {
-                glib::g_debug!("blur", "frames take {median:.1} ms, using the solid bar");
+            if interval > SLOW_MS && paint > SLOW_MS / 2.0 {
+                glib::g_debug!("blur", "frames take {interval:.1} ms ({paint:.1} ms to make), using the solid bar");
                 drop(f);
                 disable_for_good();
             }
