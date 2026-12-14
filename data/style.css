@@ -68,7 +68,7 @@ progressbar > trough > progress { background: var(--accent-bg-color); }
 .pin-dots { color: var(--window-fg-color); }
 .brand { font-weight: 700; font-size: 0.75em; letter-spacing: 2px; color: var(--ctrl-muted); }
 .pin-dots { font-size: 28px; letter-spacing: 8px; }
-.pin-key { min-width: 72px; min-height: 56px; font-size: 22px; border-radius: 999px; }
+button.pin-key { min-width: 72px; min-height: 56px; font-size: 22px; border-radius: 999px; }
 /* With the header bar's own 6: the back square 20 from the left, the last action 20 from the right. */
 headerbar.ctrl-backbar { padding: 12px 14px 8px 14px; min-height: 48px; background: var(--window-bg-color); box-shadow: none; }
 headerbar.ctrl-backbar .start > .square-button { margin-right: 14px; }
@@ -104,7 +104,7 @@ popover.ctrl-menu > contents { padding: 6px; border-radius: 18px; }
 .lock-brand { font-family: monospace; font-size: 0.75em; letter-spacing: 0.15em; color: var(--ctrl-muted); }
 .pin-dot { min-width: 14px; min-height: 14px; border-radius: 999px; background: var(--ctrl-pin-empty); }
 .pin-dot.filled { background: var(--accent-bg-color); }
-.pin-key { min-width: 72px; min-height: 56px; font-size: 22px; border-radius: 999px; }
+button.pin-key { min-width: 72px; min-height: 56px; font-size: 22px; border-radius: 999px; }
 /* Profile */
 .profile-button { min-width: 44px; min-height: 44px; padding: 0; border-radius: 14px; background: var(--card-bg-color); border: 1px solid var(--ctrl-border); }
 .profile-initial { font-weight: 700; font-size: 17px; color: var(--accent-color); }

@@ -41,7 +41,7 @@ fn status(s: &Send) -> Vec<(&'static str, bool)> {
 }
 
 fn send_row(w: &Window, s: &Send) -> adw::ActionRow {
-    let r = adw::ActionRow::builder().title(glib_escape(&s.name)).activatable(true).build();
+    let r = adw::ActionRow::builder().title(glib_escape(&s.name)).activatable(true).title_lines(1).subtitle_lines(2).build();
     r.add_prefix(&tile(if s.kind == 1 { "mail-attachment-symbolic" } else { "text-x-generic-symbolic" }));
     let del = parse_iso(&s.deletion).map(|d| crate::ui::widgets::when(d)).unwrap_or_default();
     let mut sub = f("Deletes {date}", &[("date", &del)]);

@@ -150,3 +150,16 @@ pub fn unb64(s: &str) -> Option<Vec<u8>> {
 }
 
 
+
+/// Locking: the unwrapping keys leave memory too (they come back from the keyring when needed).
+pub fn forget_unlock_keys() {
+    if let Ok(mut c) = CACHE.lock() {
+        if let Some(m) = c.as_mut() {
+            for k in [BIOMETRIC, AUTO] {
+                if let Some(mut v) = m.remove(k) {
+                    v.fill(0);
+                }
+            }
+        }
+    }
+}

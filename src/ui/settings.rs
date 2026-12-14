@@ -18,7 +18,8 @@ fn ask_pin(w: &Window, done: impl Fn(bool) + 'static) {
     let entry = gtk::PasswordEntry::builder().show_peek_icon(true).activates_default(true).placeholder_text(t("PIN")).build();
     entry.update_property(&[gtk::accessible::Property::Label(t("PIN"))]);
     let again = gtk::PasswordEntry::builder().show_peek_icon(true).activates_default(true).placeholder_text(t("Repeat the PIN")).build();
-    let restart = gtk::CheckButton::builder().label(t("Ask for the master password after VaultCtrl restarts")).active(prefs::load().pin_needs_password_on_restart).build();
+    let restart = gtk::CheckButton::builder().active(prefs::load().pin_needs_password_on_restart).build();
+    restart.set_child(Some(&gtk::Label::builder().label(t("Ask for the master password after VaultCtrl restarts")).wrap(true).xalign(0.0).build()));
     let err = label("", &["error-text", "caption"]);
     err.set_visible(false);
     let b = vbox(8);

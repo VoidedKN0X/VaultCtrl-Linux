@@ -144,15 +144,26 @@ pub fn page(w: &Window) -> adw::NavigationPage {
     let server_field = field(t("Server address"), &server, Some(t("Your Vaultwarden or self-hosted Bitwarden, as in the web vault's address.")));
     server_field.set_visible(region.borrow().as_str() == "self");
     col.append(&section(t("Server"), &[]));
+    let host = gtk::Label::builder().xalign(0.0).css_classes(["ctrl-meta"]).margin_start(4).build();
+    let host_for = |k: &str| match k {
+        "us" => "bitwarden.com (US)",
+        "eu" => "bitwarden.eu (EU)",
+        _ => "",
+    };
+    host.set_label(host_for(&region.borrow()));
+    host.set_visible(region.borrow().as_str() != "self");
     let seg = {
         let cur = region.borrow().clone();
-        let (region, sf) = (region.clone(), server_field.clone());
-        segment(&[("us", "bitwarden.com".into()), ("eu", "bitwarden.eu".into()), ("self", t("Self-hosted").into())], &cur, move |k| {
+        let (region, sf, host) = (region.clone(), server_field.clone(), host.clone());
+        segment(&[("us", "US".into()), ("eu", "EU".into()), ("self", t("Self-hosted").into())], &cur, move |k| {
             region.replace(k.to_string());
             sf.set_visible(k == "self");
+            host.set_label(host_for(k));
+            host.set_visible(k != "self");
         })
     };
     col.append(&seg);
+    col.append(&host);
     col.append(&server_field);
     let email = gtk::Entry::builder().placeholder_text("alex@example.org").text(&p.last_email).input_purpose(gtk::InputPurpose::Email).build();
     email.add_css_class("card");

@@ -207,6 +207,7 @@ impl Window {
         if let Some(s) = self.session() {
             s.lock();
         }
+        crate::data::keys::forget_unlock_keys();
         self.0.vault.replace(Rc::new(Vault::default()));
         crate::ui::clip::on_lock();
         crate::ui::health::forget();
