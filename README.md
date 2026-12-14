@@ -74,7 +74,7 @@ PHONE=user@172.16.42.1 scripts/install-phone.sh
 
 `cargo build` and `cargo test` on the PC for quick checks. `tests/vaultwarden.rs` runs the protocol against a real server (a local Vaultwarden on 127.0.0.1 with throwaway accounts) in phases: reading items made by the official Bitwarden CLI, writing every kind of item, attachment and Send that the CLI then reads, organisations and collections, Argon2id accounts, two-step login (authenticator and e-mail) and API keys with refresh tokens. Translations: `python3 -I scripts/i18n.py` builds `data/i18n/{nl,fr,de}.json` from `data/i18n/manual-*.json`. The app icon is drawn by `scripts/make-icon.py`.
 
-For checking screens: `VAULTCTRL_TEST=1` runs a separate instance (app id `com.vknxworks.VaultCtrl.Test`, its own folders and keyring items); `VAULTCTRL_TAB=vault|send|generator|settings`, `VAULTCTRL_PAGE=you|health|folders|codes|trash|quick|lock|item:<name>|edit:<name>|new:<type>|send:<name>|list:<type>|settings-end`; test instances also take `VAULTCTRL_TEST_LOGIN="https://server|e-mail|password"` and `VAULTCTRL_TEST_UNLOCK="password"`.
+For checking screens: `VAULTCTRL_TEST=1` runs a separate instance (app id `com.vknxworks.VaultCtrl.Test`, its own folders and keyring items); `VAULTCTRL_TAB=vault|send|generator|settings`, `VAULTCTRL_PAGE=you|health|folders|codes|trash|quick|lock|item:<name>|edit:<name>|new:<type>|send:<name>|list:<type>|settings-end`; test instances also take `VAULTCTRL_TEST_LOGIN="https://server|e-mail|password"`, `VAULTCTRL_TEST_UNLOCK="password"` and `VAULTCTRL_TEST_KEYS_DIR=<dir>` (keys in files instead of the keyring, for headless checks).
 
 ## Licence
 
