@@ -108,14 +108,12 @@ mod imp {
     impl WidgetImpl for BlurBar {
         fn snapshot(&self, s: &gtk::Snapshot) {
             let obj = self.obj();
-            if obj.active() {
-                if let Some((b, region, tex)) = obj.blurred() {
-                    let r = self.corner.get().min(b.height() / 2.0).min(b.width() / 2.0);
-                    s.push_rounded_clip(&gsk::RoundedRect::from_rect(b, r));
-                    s.append_scaled_texture(&tex, gsk::ScalingFilter::Linear, &region);
-                    s.pop();
-                    self.dirty.set(true);
-                }
+            if let Some((b, region, tex)) = obj.active().then(|| obj.blurred()).flatten() {
+                let r = self.corner.get().min(b.height() / 2.0).min(b.width() / 2.0);
+                s.push_rounded_clip(&gsk::RoundedRect::from_rect(b, r));
+                s.append_scaled_texture(&tex, gsk::ScalingFilter::Linear, &region);
+                s.pop();
+                self.dirty.set(true);
             }
             let mut c = obj.first_child();
             while let Some(ch) = c {
@@ -209,12 +207,9 @@ impl BlurBar {
         }
         let rad = radius();
         let region = graphene::Rect::new((b.x() - rad).floor(), (b.y() - rad).floor(), (b.width() + 2.0 * rad).ceil(), (b.height() + 2.0 * rad).ceil());
-        if !imp.stale.get() {
-            if let Some((tex, at)) = imp.cache.borrow().as_ref() {
-                if *at == region {
-                    return Some((b, region, tex.clone()));
-                }
-            }
+        let cached = if imp.stale.get() { None } else { imp.cache.borrow().as_ref().filter(|(_, at)| *at == region).map(|(tex, _)| tex.clone()) };
+        if let Some(tex) = cached {
+            return Some((b, region, tex));
         }
         let src = imp.source.upgrade()?;
         let p = imp.paintable.borrow().clone()?;

@@ -35,7 +35,7 @@ fn current() -> Option<Rc<Quick>> {
 pub fn toast(text: &str) -> bool {
     match current() {
         Some(q) if q.win.is_active() => {
-            let t = adw::Toast::new(text);
+            let t = adw::Toast::new(&gtk::glib::markup_escape_text(text));
             t.set_timeout(2);
             q.toasts.add_toast(t);
             true
