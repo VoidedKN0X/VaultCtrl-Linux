@@ -29,6 +29,8 @@ thread_local! {
     static EXPECT_AT: Cell<i64> = const { Cell::new(0) };
     static TIMER: RefCell<Option<glib::SourceId>> = const { RefCell::new(None) };
     static PENDING: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    /// A PIN is being checked (see unlock_pin).
+    static PIN_CHECKING: Cell<bool> = const { Cell::new(false) };
 }
 
 fn now_ms() -> i64 {
@@ -217,10 +219,22 @@ pub fn unlock_password(w: &Window, password: Zeroizing<String>, done: impl Fn(Op
 
 /// Unlock with the PIN. After 5 wrong PINs the master password is needed.
 pub fn unlock_pin(w: &Window, pin: Zeroizing<String>, done: impl Fn(Option<String>) + 'static) {
+    // One PIN at a time, and none past the limit. The pad stays usable while a PIN is checked (⌫ and
+    // a digit, OK or Enter send another one), so without this many PINs could be tried at once,
+    // before the fifth wrong one is counted. A PIN sent meanwhile is dropped; the running check
+    // clears the pad when it ends.
+    if PIN_CHECKING.with(Cell::get) {
+        return;
+    }
+    if store::unlock_state().pin_failures >= store::MAX_PIN_FAILURES {
+        done(Some(t("Too many wrong PINs. Unlock with your master password.").into()));
+        return;
+    }
     let (Some(s), Some(wrapped)) = (session(w), store::pin_protected()) else {
         done(Some(t("Use your master password").into()));
         return;
     };
+    PIN_CHECKING.with(|c| c.set(true));
     let w = w.clone();
     rt::spawn_local(async move {
         let s2 = s.clone();
@@ -232,6 +246,7 @@ pub fn unlock_pin(w: &Window, pin: Zeroizing<String>, done: impl Fn(Option<Strin
             .await
         })
         .await;
+        PIN_CHECKING.with(|c| c.set(false));
         match r {
             Ok(Ok(())) => {
                 done(None);

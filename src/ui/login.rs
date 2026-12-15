@@ -404,7 +404,9 @@ fn two_factor_page(w: &Window, p: Arc<Pending>, providers: Vec<i32>, details: Va
                 }
                 2 | 6 => {
                     body.append(&label(t("Duo opens in your browser. After you approve, the browser hands the answer back to VaultCtrl. If it doesn't, paste the address the browser ended on (bitwarden://duo-callback?…) below."), &["dim-label"]));
-                    let url = field_str(&d, "AuthUrl").unwrap_or_default();
+                    // Duo's page comes from the server: only an https:// address is opened, never
+                    // another scheme (a local file or another app's link handler).
+                    let url = field_str(&d, "AuthUrl").filter(|u| url::Url::parse(u).is_ok_and(|p| p.scheme() == "https")).unwrap_or_default();
                     let open = wide_button("web-browser-symbolic", t("Open Duo"), false, {
                         let w = w.clone();
                         move || open_uri(w.widget(), &url)
