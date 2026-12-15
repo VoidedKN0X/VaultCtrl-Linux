@@ -67,7 +67,7 @@ pub fn view(w: &Window) -> gtk::ScrolledWindow {
     head.set_margin_top(4);
     head.append(&gtk::Label::builder().label(t("Send")).css_classes(["page-title"]).xalign(0.0).hexpand(true).build());
     let add = gtk::Button::builder().css_classes(["pill-button"]).valign(gtk::Align::Center).build();
-    add.set_child(Some(&adw::ButtonContent::builder().icon_name("list-add-symbolic").label(t("New")).build()));
+    add.set_child(Some(&adw::ButtonContent::builder().icon_name("list-add-symbolic").label(t("New")).can_shrink(true).build()));
     {
         let w = w.clone();
         add.connect_clicked(move |b| {
@@ -105,7 +105,7 @@ pub fn view(w: &Window) -> gtk::ScrolledWindow {
     };
     render();
     let weak = holder.downgrade();
-    w.subscribe(move |c| {
+    w.subscribe(&holder, move |c| {
         if weak.upgrade().is_none() {
             return false;
         }
@@ -224,7 +224,7 @@ pub fn open(w: &Window, id: &str) {
     }
     let page = sub_page(t("Send"), "send", &sw, &[edit.upcast_ref(), more.upcast_ref()]);
     let (weak, w2, id) = (col.downgrade(), w.clone(), s.id.clone());
-    w.subscribe(move |c| {
+    w.subscribe(&col, move |c| {
         let Some(col) = weak.upgrade() else { return false };
         if *c == Changed::Vault && col.root().is_some() && !w2.vault().sends.iter().any(|x| x.id == id) && w2.unlocked() {
             if w2.nav().visible_page().and_then(|p| p.tag()).as_deref() == Some("send") {

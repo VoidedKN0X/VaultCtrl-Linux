@@ -25,7 +25,8 @@ fn tab_bar(stack: &adw::ViewStack, tabs: &[(&'static str, &'static str, &'static
     let mut parts: Vec<(&'static str, gtk::Button, gtk::Image, gtk::Label)> = vec![];
     for (name, title, icon_name) in tabs {
         let img = gtk::Image::from_icon_name(icon_name);
-        let label = gtk::Label::builder().label(*title).css_classes(["ctrl-tab-label"]).build();
+        // Shortens (…) before the floating bar gets wider than the screen (large text, long translations).
+        let label = gtk::Label::builder().label(*title).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["ctrl-tab-label"]).build();
         let inner = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         inner.set_halign(gtk::Align::Center);
         inner.append(&img);
@@ -88,7 +89,7 @@ fn sync_button(w: &Window) -> gtk::Button {
     }
     let weak = b.downgrade();
     let w2 = w.clone();
-    w.subscribe(move |c| {
+    w.subscribe(&b, move |c| {
         let Some(b) = weak.upgrade() else { return false };
         if *c == Changed::Syncing {
             b.set_sensitive(!w2.i().syncing.get());

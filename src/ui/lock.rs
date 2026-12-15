@@ -582,7 +582,7 @@ pub fn unlock_view(w: &Window, compact: bool) -> gtk::Box {
     }
     // The fingerprint.
     let finger = gtk::Button::builder().css_classes(["outline-button"]).halign(gtk::Align::Center).build();
-    finger.set_child(Some(&adw::ButtonContent::builder().icon_name("auth-fingerprint-symbolic").label(t("Use fingerprint")).build()));
+    finger.set_child(Some(&adw::ButtonContent::builder().icon_name("auth-fingerprint-symbolic").label(t("Use fingerprint")).can_shrink(true).build()));
     let bio = store::fingerprint_allowed();
     finger.set_visible(bio);
     let ask_finger: Rc<dyn Fn()> = {
@@ -666,7 +666,7 @@ pub fn keyring_page(w: &Window) -> adw::NavigationPage {
     tv.add_top_bar(&adw::HeaderBar::builder().show_title(false).build());
     tv.set_content(Some(&b));
     let _ = w;
-    adw::NavigationPage::builder().title("VaultCtrl").tag("keyring").can_pop(false).child(&tv).build()
+    adw::NavigationPage::builder().title("VaultCtrl").can_pop(false).child(&tv).build()
 }
 
 /// Asks for the master password again before showing or copying an item's secrets ("Master password

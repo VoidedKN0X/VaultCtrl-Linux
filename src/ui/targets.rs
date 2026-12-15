@@ -106,6 +106,16 @@ pub fn run(w: &Window) {
     if DONE.with(|d| d.replace(true)) {
         return;
     }
+    // Long runs and large text (VAULTCTRL_TEST_SOAK, VAULTCTRL_TEST_FONT / CTRL_FONT_SCALE).
+    #[cfg(feature = "testhooks")]
+    {
+        let mut steps: Vec<crate::ui::soak::Step> = vec![];
+        for t in ["tab:vault", "new:1", "tab:send", "edit:GitHub", "tab:generator", "new:3", "tab:settings", "new:4", "you", "health", "folders", "codes", "trash", "quick", "item:GitHub", "list:1", "item:Steam", "settings-end"] {
+            let w = w.clone();
+            steps.push((t, std::rc::Rc::new(move || open_target(&w, t))));
+        }
+        crate::ui::soak::start(w.widget(), "VAULTCTRL_TEST_SOAK", "VAULTCTRL_TEST_FONT", steps);
+    }
     if crate::test_mode() {
         if let (Ok(spec), false) = (crate::hook!("VAULTCTRL_TEST_LOGIN"), w.session().is_some()) {
             let parts: Vec<String> = spec.splitn(3, '|').map(str::to_string).collect();

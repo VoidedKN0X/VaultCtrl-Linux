@@ -93,7 +93,7 @@ fn uris_section(w: &Window, it: &Shared) -> gtk::Box {
     let lb = list();
     b.append(&lb);
     let add = gtk::Button::builder().css_classes(["flat"]).halign(gtk::Align::Start).margin_top(6).build();
-    add.set_child(Some(&adw::ButtonContent::builder().icon_name("list-add-symbolic").label(t("Add website")).build()));
+    add.set_child(Some(&adw::ButtonContent::builder().icon_name("list-add-symbolic").label(t("Add website")).can_shrink(true).build()));
     b.append(&add);
     let render: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
     let draw: Rc<dyn Fn()> = {
@@ -154,6 +154,10 @@ fn uris_section(w: &Window, it: &Shared) -> gtk::Box {
         })
     };
     render.replace(Some(draw.clone()));
+    // `draw` reaches itself through `render`: let go of it when the screen closes.
+    crate::ui::release::on_close(&lb, move || {
+        render.take();
+    });
     {
         let (it, draw) = (it.clone(), draw.clone());
         add.connect_clicked(move |_| {
@@ -172,7 +176,7 @@ fn fields_section(it: &Shared) -> gtk::Box {
     let lb = list();
     b.append(&lb);
     let add = gtk::Button::builder().css_classes(["flat"]).halign(gtk::Align::Start).margin_top(6).build();
-    add.set_child(Some(&adw::ButtonContent::builder().icon_name("list-add-symbolic").label(t("Add field")).build()));
+    add.set_child(Some(&adw::ButtonContent::builder().icon_name("list-add-symbolic").label(t("Add field")).can_shrink(true).build()));
     b.append(&add);
     let render: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
     let draw: Rc<dyn Fn()> = {
@@ -259,6 +263,10 @@ fn fields_section(it: &Shared) -> gtk::Box {
         })
     };
     render.replace(Some(draw.clone()));
+    // `draw` reaches itself through `render`: let go of it when the screen closes.
+    crate::ui::release::on_close(&lb, move || {
+        render.take();
+    });
     {
         let (it, draw) = (it.clone(), draw.clone());
         add.connect_clicked(move |b| {
@@ -327,7 +335,7 @@ fn ssh_section(it: &Shared) -> gtk::Box {
         });
     }
     let gen_btn = gtk::Button::builder().css_classes(["flat"]).halign(gtk::Align::Start).margin_top(6).build();
-    gen_btn.set_child(Some(&adw::ButtonContent::builder().icon_name("view-refresh-symbolic").label(t("Generate a new Ed25519 key")).build()));
+    gen_btn.set_child(Some(&adw::ButtonContent::builder().icon_name("view-refresh-symbolic").label(t("Generate a new Ed25519 key")).can_shrink(true).build()));
     {
         let tv = tv.clone();
         gen_btn.connect_clicked(move |_| {
@@ -507,7 +515,8 @@ fn editor(w: &Window, item: Item, collection: Option<String>) -> adw::Navigation
                 }
                 for c in v.collections.iter().filter(|c| c.org_id == org && !c.read_only) {
                     let cb = gtk::CheckButton::builder().active(chosen.borrow().contains(&c.id)).build();
-                    let r = adw::ActionRow::builder().title(glib_escape(&c.name)).activatable_widget(&cb).build();
+                    let r = adw::ActionRow::builder().title(glib_escape(&c.name)).build();
+                    crate::ui::widgets::activates(&r, &cb);
                     r.add_prefix(&cb);
                     let (chosen, id) = (chosen.clone(), c.id.clone());
                     cb.connect_toggled(move |cb| {

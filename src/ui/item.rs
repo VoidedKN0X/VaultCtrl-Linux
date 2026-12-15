@@ -224,7 +224,8 @@ fn collections_sheet(w: &Window, it: &Item) {
     let mut checks = vec![];
     for c in v.collections.iter().filter(|c| Some(&c.org_id) == it.org_id.as_ref() && !c.read_only) {
         let cb = gtk::CheckButton::builder().active(it.collection_ids.contains(&c.id)).build();
-        let r = adw::ActionRow::builder().title(glib_escape(&c.name)).activatable_widget(&cb).build();
+        let r = adw::ActionRow::builder().title(glib_escape(&c.name)).build();
+        crate::ui::widgets::activates(&r, &cb);
         r.add_prefix(&cb);
         lb.append(&r);
         checks.push((c.id.clone(), cb));
@@ -625,7 +626,7 @@ pub fn open(w: &Window, id: &str) {
     let page = sub_page(kind_name(it.kind), "item", &sw, &[fav.upcast_ref(), edit.upcast_ref(), more.upcast_ref()]);
     // Redraw after a change (sync, an edit, an attachment); leave when it's gone.
     let (weak, w2, id) = (col.downgrade(), w.clone(), it.id.clone());
-    w.subscribe(move |c| {
+    w.subscribe(&col, move |c| {
         let Some(col) = weak.upgrade() else { return false };
         if *c == Changed::Vault {
             match w2.item(&id) {

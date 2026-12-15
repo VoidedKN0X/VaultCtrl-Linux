@@ -99,6 +99,8 @@ fn startup(app: &adw::Application) {
         gtk::IconTheme::for_display(&display).add_resource_path(&format!("{RES}/icons"));
     }
     theme::init(RES, &p.theme, p.system_accent, p.reduce_transparency);
+    #[cfg(feature = "testhooks")]
+    ui::soak::font("VAULTCTRL_TEST_FONT");
     let win = ui::window::Window::new(app);
     first_screen(&win);
     ui::lock::watch_phone_lock();

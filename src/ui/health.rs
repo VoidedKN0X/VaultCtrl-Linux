@@ -132,7 +132,7 @@ pub fn page(w: &Window) -> adw::NavigationPage {
     };
     render();
     let weak = holder.downgrade();
-    w.subscribe(move |c| {
+    w.subscribe(&holder, move |c| {
         if weak.upgrade().is_none() {
             return false;
         }

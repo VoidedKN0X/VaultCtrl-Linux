@@ -135,6 +135,9 @@ fn build(w: &Window, forced: Option<&str>, on_use: Option<Rc<dyn Fn(String)>>) -
         }));
         let draw = options_drawer(&holder, &opts, &changed);
         render.replace(Some(draw.clone()));
+        crate::ui::release::on_close(&holder, move || {
+            render.take();
+        });
         draw();
     } else {
         let draw = options_drawer(&holder, &opts, &changed);
@@ -147,6 +150,7 @@ fn build(w: &Window, forced: Option<&str>, on_use: Option<Rc<dyn Fn(String)>>) -
 }
 
 fn options_drawer(holder: &gtk::Box, opts: &Rc<RefCell<Options>>, changed: &Rc<dyn Fn()>) -> Rc<dyn Fn()> {
+    let owner = holder.clone();
     let (holder, opts, changed) = (holder.clone(), opts.clone(), changed.clone());
     let me: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
     let me2 = me.clone();
@@ -235,6 +239,10 @@ fn options_drawer(holder: &gtk::Box, opts: &Rc<RefCell<Options>>, changed: &Rc<d
         holder.append(&lb);
     });
     me.replace(Some(f.clone()));
+    // `f` reaches itself through `me`: let go of it when the screen closes.
+    crate::ui::release::on_close(&owner, move || {
+        me.take();
+    });
     f
 }
 

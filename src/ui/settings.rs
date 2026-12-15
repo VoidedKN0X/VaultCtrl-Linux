@@ -79,7 +79,7 @@ fn account_group(w: &Window) -> adw::PreferencesGroup {
         let w2 = w.clone();
         sync.connect_activated(move |_| w2.sync(false));
         let weak = sync.downgrade();
-        w.subscribe(move |c| {
+        w.subscribe(&sync, move |c| {
             if weak.upgrade().is_none() {
                 return false;
             }
@@ -128,7 +128,7 @@ fn security_group(w: &Window, p: &prefs::Prefs) -> adw::PreferencesGroup {
     });
     {
         let weak = pin.downgrade();
-        w.subscribe(move |c| {
+        w.subscribe(&pin, move |c| {
             let Some(r) = weak.upgrade() else { return false };
             if *c == Changed::Prefs && r.is_active() != store::unlock_state().pin_set {
                 r.set_active(store::unlock_state().pin_set);
@@ -160,7 +160,7 @@ fn security_group(w: &Window, p: &prefs::Prefs) -> adw::PreferencesGroup {
     });
     {
         let weak = bio.downgrade();
-        w.subscribe(move |c| {
+        w.subscribe(&bio, move |c| {
             let Some(r) = weak.upgrade() else { return false };
             let has = !store::unlock_state().bio_wrapped.is_empty();
             if *c == Changed::Prefs && r.is_active() != has {

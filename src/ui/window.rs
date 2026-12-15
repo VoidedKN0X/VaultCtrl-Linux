@@ -22,6 +22,8 @@ pub enum Changed {
     Syncing,
 }
 
+type Listener = dyn Fn(&Changed) -> bool;
+
 #[derive(Clone)]
 pub struct Window(Rc<Inner>);
 
@@ -34,7 +36,8 @@ pub struct Inner {
     pub vault: RefCell<Rc<Vault>>,
     pub syncing: Cell<bool>,
     pub sync_error: RefCell<Option<String>>,
-    listeners: RefCell<Vec<Box<dyn Fn(&Changed) -> bool>>>,
+    /// Weak: each screen keeps its own listener (release::tie), so a closed screen goes with it.
+    listeners: RefCell<Vec<std::rc::Weak<Listener>>>,
 }
 
 thread_local! {
@@ -77,6 +80,7 @@ impl Window {
             listeners: RefCell::new(vec![]),
         }));
         this.0.win.connect_is_active_notify(|_| crate::ui::lock::activity_changed());
+        crate::ui::release::watch(&this.0.win, &this.0.nav);
         CURRENT.with(|c| c.replace(Some(this.clone())));
         this
     }
@@ -115,13 +119,16 @@ impl Window {
     }
 
     /// Calls `f` on every change until it returns false (its widget is gone).
-    pub fn subscribe(&self, f: impl Fn(&Changed) -> bool + 'static) {
-        self.0.listeners.borrow_mut().push(Box::new(f));
+    /// `owner` (its screen) keeps `f`, the list only a weak reference, so `f` holding the screen's
+    /// widgets doesn't keep a closed screen alive.
+    pub fn subscribe(&self, owner: &impl IsA<gtk::Widget>, f: impl Fn(&Changed) -> bool + 'static) {
+        let f: Rc<Listener> = Rc::new(f);
+        self.0.listeners.borrow_mut().push(crate::ui::release::tie(owner, f));
     }
 
     pub fn changed(&self, c: Changed) {
         let list = self.0.listeners.take();
-        let keep: Vec<_> = list.into_iter().filter(|f| f(&c)).collect();
+        let keep: Vec<_> = list.into_iter().filter(|w| w.upgrade().is_some_and(|f| f(&c))).collect();
         let mut l = self.0.listeners.borrow_mut();
         let added = std::mem::take(&mut *l);
         *l = keep;

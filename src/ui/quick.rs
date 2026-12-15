@@ -121,7 +121,11 @@ fn result_row(w: &Window, it: &Item) -> gtk::ListBoxRow {
 }
 
 fn fill(q: &Rc<Quick>, w: &Window) {
-    clear(&q.holder);
+    // What was shown before goes for good (its handlers hold it: release it, or it stays in memory).
+    while let Some(c) = q.holder.first_child() {
+        q.holder.remove(&c);
+        crate::ui::release::removed(&c);
+    }
     if !w.unlocked() {
         let has_account = w.session().is_some();
         if has_account {
@@ -172,7 +176,7 @@ fn fill(q: &Rc<Quick>, w: &Window) {
     }
     render();
     let weak = results.downgrade();
-    w.subscribe(move |c| {
+    w.subscribe(&results, move |c| {
         if weak.upgrade().is_none() {
             return false;
         }
@@ -206,9 +210,26 @@ pub fn open(w: &Window) {
     win.set_content(Some(&toasts));
     let q = Rc::new(Quick { win: win.clone(), toasts, holder });
     QUICK.with(|x| x.replace(Some(q.clone())));
+    let esc = gtk::EventControllerKey::new();
     let main = w.clone();
-    win.connect_close_request(move |_| {
+    let esc_weak = esc.downgrade();
+    win.connect_close_request(move |w| {
         QUICK.with(|x| x.replace(None));
+        // The window goes with everything in it: its own handlers hold it (Escape, the search, the
+        // results), so release them once it's closed, or every quick search (and its renderer)
+        // stays in memory.
+        let (w, esc) = (w.downgrade(), esc_weak.clone());
+        glib::idle_add_local_once(move || {
+            if let Some(w) = w.upgrade() {
+                if let Some(c) = w.content() {
+                    crate::ui::release::release(&c);
+                }
+                // The Escape handler holds the window itself.
+                if let Some(c) = esc.upgrade() {
+                    w.remove_controller(&c);
+                }
+            }
+        });
         // Opened on its own (vaultctrl --quick): don't leave a hidden main window running.
         if !main.widget().is_visible() {
             main.widget().close();
@@ -216,7 +237,6 @@ pub fn open(w: &Window) {
         glib::Propagation::Proceed
     });
     win.connect_is_active_notify(|_| crate::ui::lock::activity_changed());
-    let esc = gtk::EventControllerKey::new();
     {
         let win = win.clone();
         esc.connect_key_pressed(move |_, k, _, _| {

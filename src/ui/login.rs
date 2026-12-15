@@ -103,7 +103,7 @@ fn form_page(title: &str, tag: &str, content: &gtk::Box, back: bool) -> adw::Nav
     hb.pack_start(&gtk::Label::builder().label("VaultCtrl").css_classes(["wordmark"]).build());
     tv.add_top_bar(&hb);
     tv.set_content(Some(&sw));
-    adw::NavigationPage::builder().title(title).tag(tag).can_pop(back).child(&tv).build()
+    adw::NavigationPage::builder().title(title).can_pop(back).child(&tv).build()
 }
 
 fn column() -> gtk::Box {
@@ -456,6 +456,13 @@ fn two_factor_page(w: &Window, p: Arc<Pending>, providers: Vec<i32>, details: Va
         })
     };
     render.replace(Some(draw.clone()));
+    // `draw` reaches itself through `render`: let go of it when the screen closes.
+    {
+        let render = render.clone();
+        crate::ui::release::on_close(&code, move || {
+            render.take();
+        });
+    }
     {
         let (s, c) = (submit.clone(), code.clone());
         go.connect_clicked(move |_| {
