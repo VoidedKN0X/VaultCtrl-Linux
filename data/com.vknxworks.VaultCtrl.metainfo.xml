@@ -25,6 +25,24 @@
     </ul>
   </description>
   <launchable type="desktop-id">com.vknxworks.VaultCtrl.desktop</launchable>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Your Bitwarden vault</caption>
+      <image>https://raw.githubusercontent.com/VoidedKN0X/VaultCtrl-Linux/main/data/screenshots/1-vault.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>A login with its verification code</caption>
+      <image>https://raw.githubusercontent.com/VoidedKN0X/VaultCtrl-Linux/main/data/screenshots/2-item.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Password generator</caption>
+      <image>https://raw.githubusercontent.com/VoidedKN0X/VaultCtrl-Linux/main/data/screenshots/3-generator.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Vault health</caption>
+      <image>https://raw.githubusercontent.com/VoidedKN0X/VaultCtrl-Linux/main/data/screenshots/4-health.png</image>
+    </screenshot>
+  </screenshots>
   <url type="homepage">https://github.com/VoidedKN0X/VaultCtrl-Linux</url>
   <url type="bugtracker">https://github.com/VoidedKN0X/VaultCtrl-Linux/issues</url>
   <url type="vcs-browser">https://github.com/VoidedKN0X/VaultCtrl-Linux</url>

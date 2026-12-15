@@ -8,6 +8,10 @@ A native Rust + GTK4/libadwaita app for postmarketOS / Alpine with Phosh, built 
 
 VaultCtrl is not made by or affiliated with Bitwarden Inc. or the Vaultwarden project.
 
+## Screenshots
+
+<p><img src="data/screenshots/1-vault.png" width="200" alt="Your Bitwarden vault"> <img src="data/screenshots/2-item.png" width="200" alt="A login with its verification code"> <img src="data/screenshots/3-generator.png" width="200" alt="Password generator"></p>
+
 ## Features
 
 **Account**
