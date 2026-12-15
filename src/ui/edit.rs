@@ -46,7 +46,9 @@ fn group_box(title: &str) -> (gtk::Box, gtk::ListBox) {
 fn combo_row(title: &str, options: &[(String, String)], selected: &str, on: impl Fn(&str) + 'static) -> adw::ComboRow {
     let labels: Vec<&str> = options.iter().map(|o| o.1.as_str()).collect();
     let model = gtk::StringList::new(&labels);
-    let r = adw::ComboRow::builder().title(glib_escape(title)).model(&model).build();
+    // Plain text: a combo row doesn't read its title as markup, so an escaped "Type d'élément" showed
+    // "d&apos;élément".
+    let r = adw::ComboRow::builder().title(title).use_markup(false).model(&model).build();
     let idx = options.iter().position(|o| o.0 == selected).unwrap_or(0);
     r.set_selected(idx as u32);
     let keys: Vec<String> = options.iter().map(|o| o.0.clone()).collect();
