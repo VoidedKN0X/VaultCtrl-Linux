@@ -94,7 +94,7 @@ pub fn segment(options: &[(&str, String)], selected: &str, on_pick: impl Fn(&str
 
 /// A scrolled, centred column for a page's content, with room under the floating bar.
 pub fn page_column() -> (gtk::ScrolledWindow, gtk::Box) {
-    let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).margin_start(20).margin_end(20).margin_bottom(110).build();
+    let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).margin_start(20).margin_end(20).margin_bottom(94).build();
     let clamp = adw::Clamp::builder().maximum_size(640).child(&col).build();
     let sw = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&clamp).build();
     (sw, col)
