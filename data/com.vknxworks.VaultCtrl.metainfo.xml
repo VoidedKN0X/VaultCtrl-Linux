@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.vknxworks.VaultCtrl</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <name>VaultCtrl</name>
+  <summary>Your Bitwarden or Vaultwarden vault, native on your phone</summary>
+  <summary xml:lang="nl">Je Bitwarden- of Vaultwarden-kluis, native op je telefoon</summary>
+  <summary xml:lang="fr">Votre coffre Bitwarden ou Vaultwarden, natif sur votre téléphone</summary>
+  <summary xml:lang="de">Dein Bitwarden- oder Vaultwarden-Tresor, nativ auf deinem Telefon</summary>
+  <developer id="com.vknxworks">
+    <name>VKNXWorks</name>
+  </developer>
+  <description>
+    <p>VaultCtrl is a password manager for your Bitwarden or Vaultwarden vault. It speaks the Bitwarden client protocol itself: your master password, PIN and keys stay on the phone, and everything is encrypted and decrypted there, as the official Bitwarden apps do it.</p>
+    <p>It works with Bitwarden's US and EU cloud and with self-hosted servers. VaultCtrl is not made by or affiliated with Bitwarden Inc. or the Vaultwarden project.</p>
+    <ul>
+      <li>bitwarden.com, bitwarden.eu or your own server</li>
+      <li>Two-step login</li>
+      <li>Organisations and collections</li>
+      <li>Every item type, with custom fields and password history</li>
+      <li>Create, edit, clone and move items to the trash</li>
+      <li>Attachments and verification codes (TOTP)</li>
+      <li>Unlock with a PIN or fingerprint</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">com.vknxworks.VaultCtrl.desktop</launchable>
+  <url type="homepage">https://github.com/VoidedKN0X/VaultCtrl-Linux</url>
+  <url type="bugtracker">https://github.com/VoidedKN0X/VaultCtrl-Linux/issues</url>
+  <url type="vcs-browser">https://github.com/VoidedKN0X/VaultCtrl-Linux</url>
+  <categories>
+    <category>Utility</category>
+    <category>Security</category>
+  </categories>
+  <provides>
+    <binary>vaultctrl</binary>
+  </provides>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <supports>
+    <control>touch</control>
+    <control>keyboard</control>
+    <control>pointing</control>
+  </supports>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="1.0.1" date="2026-12-15">
+      <description>
+        <p>Full review: memory leaks fixed, lower idle battery use, smoother scrolling with the Android blur, text grows with the system text size, no keyboard popping up on page open, a "Run in the background" switch where the app can run in the background, translations and dates in your language, and many smaller look and stability fixes.</p>
+      </description>
+      <url type="details">https://github.com/VoidedKN0X/VaultCtrl-Linux/releases/tag/v1.0.1</url>
+    </release>
+    <release version="1.0.0" date="2026-12-14">
+      <description>
+        <p>First release.</p>
+      </description>
+      <url type="details">https://github.com/VoidedKN0X/VaultCtrl-Linux/releases/tag/v1.0.0</url>
+    </release>
+  </releases>
+</component>

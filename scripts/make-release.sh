@@ -8,7 +8,7 @@ sh scripts/build-phone.sh --release --bin vaultctrl
 R=target/release-pkg/VaultCtrl-Linux-$V-aarch64-alpine
 rm -rf "$R"; mkdir -p "$R"
 cp target/aarch64-unknown-linux-musl/release/vaultctrl "$R/"
-cp data/com.vknxworks.VaultCtrl.desktop data/icons/com.vknxworks.VaultCtrl.png LICENSE "$R/"
+cp data/com.vknxworks.VaultCtrl.desktop data/com.vknxworks.VaultCtrl.metainfo.xml data/icons/com.vknxworks.VaultCtrl.png LICENSE "$R/"
 cp scripts/install.sh "$R/install.sh"
 chmod +x "$R/install.sh" "$R/vaultctrl"
 tar -czf "$R.tar.gz" -C target/release-pkg "$(basename "$R")"
