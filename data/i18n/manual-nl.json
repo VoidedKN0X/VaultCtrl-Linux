@@ -542,5 +542,8 @@
  "{n} result": "{n} resultaat",
  "{n} results": "{n} resultaten",
  "{n} view": "{n} keer bekeken",
- "{n} views": "{n} keer bekeken"
+ "{n} views": "{n} keer bekeken",
+ "The server asks for weaker protection of your master password than this account had before, so VaultCtrl didn't send it. If you lowered the KDF settings yourself, raise them again in the web vault (Settings › Security › Keys); otherwise your server may have been tampered with.": "De server vraagt een zwakkere beveiliging van je hoofdwachtwoord dan dit account eerder had, dus VaultCtrl heeft het niet verstuurd. Als je de KDF-instellingen zelf verlaagd hebt, verhoog ze dan opnieuw in de webkluis (Instellingen › Beveiliging › Sleutels); anders is er misschien met je server geknoeid.",
+ "This account stretches your master password with fewer than 600,000 PBKDF2 rounds, Bitwarden's current minimum. Someone who gets hold of the server's data could guess the password faster. Raise it in the web vault: Settings › Security › Keys.": "Dit account versterkt je hoofdwachtwoord met minder dan 600.000 PBKDF2-rondes, het huidige minimum van Bitwarden. Wie de gegevens van de server in handen krijgt, kan het wachtwoord sneller raden. Verhoog dit in de webkluis: Instellingen › Beveiliging › Sleutels.",
+ "Weak password protection": "Zwakke wachtwoordbeveiliging"
 }

@@ -212,7 +212,15 @@ pub fn page(w: &Window) -> adw::NavigationPage {
                 let name = crate::ui::window::device_name();
                 let r = rt::run(async move {
                     let p = Arc::new(Pending::start(&r, &base, &id, &name, &mail, password).await?);
+                    // Weaker than this account had before on this phone: nothing is sent.
+                    let server = if r == "self" { base.clone() } else { r.clone() };
+                    if crate::data::prefs::kdf_floor(&server, &mail).is_some_and(|floor| p.kdf.strength() < floor) {
+                        anyhow::bail!("{}", t("The server asks for weaker protection of your master password than this account had before, so VaultCtrl didn't send it. If you lowered the KDF settings yourself, raise them again in the web vault (Settings › Security › Keys); otherwise your server may have been tampered with."));
+                    }
                     let res = p.login(None, None).await;
+                    if res.is_ok() {
+                        crate::data::prefs::kdf_remember(&server, &mail, p.kdf.strength());
+                    }
                     Ok::<_, anyhow::Error>((p, res))
                 })
                 .await;
@@ -224,7 +232,13 @@ pub fn page(w: &Window) -> adw::NavigationPage {
                     Ok((p, res)) => {
                         pw.set_text("");
                         let se = set_err.clone();
+                        let weak = res.is_ok() && p.kdf.is_weak();
                         handle(&w, p, res, &move |e| se(&e));
+                        if weak {
+                            let d = adw::AlertDialog::new(Some(t("Weak password protection")), Some(t("This account stretches your master password with fewer than 600,000 PBKDF2 rounds, Bitwarden's current minimum. Someone who gets hold of the server's data could guess the password faster. Raise it in the web vault: Settings › Security › Keys.")));
+                            d.add_response("ok", t("OK"));
+                            d.present(Some(w.widget()));
+                        }
                     }
                     Err(e) => set_err(&crate::i18n::err(&e)),
                 }

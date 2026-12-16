@@ -542,5 +542,8 @@
  "{n} result": "{n} Treffer",
  "{n} results": "{n} Treffer",
  "{n} view": "{n} Aufruf",
- "{n} views": "{n} Aufrufe"
+ "{n} views": "{n} Aufrufe",
+ "The server asks for weaker protection of your master password than this account had before, so VaultCtrl didn't send it. If you lowered the KDF settings yourself, raise them again in the web vault (Settings › Security › Keys); otherwise your server may have been tampered with.": "Der Server verlangt einen schwächeren Schutz deines Master-Passworts, als dieses Konto bisher hatte. VaultCtrl hat es deshalb nicht gesendet. Wenn du die KDF-Einstellungen selbst gesenkt hast, erhöhe sie wieder im Web-Tresor (Einstellungen › Sicherheit › Schlüssel); andernfalls wurde dein Server vielleicht manipuliert.",
+ "This account stretches your master password with fewer than 600,000 PBKDF2 rounds, Bitwarden's current minimum. Someone who gets hold of the server's data could guess the password faster. Raise it in the web vault: Settings › Security › Keys.": "Dieses Konto stärkt dein Master-Passwort mit weniger als 600.000 PBKDF2-Runden, dem aktuellen Minimum von Bitwarden. Wer an die Daten des Servers kommt, könnte das Passwort schneller erraten. Erhöhe den Wert im Web-Tresor: Einstellungen › Sicherheit › Schlüssel.",
+ "Weak password protection": "Schwacher Passwortschutz"
 }

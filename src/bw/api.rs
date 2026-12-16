@@ -171,6 +171,11 @@ impl Api {
             .timeout(std::time::Duration::from_secs(60))
             .connect_timeout(std::time::Duration::from_secs(15))
             .https_only(false)
+            // A token or the password's hash never follows a redirect to another server.
+            .redirect(reqwest::redirect::Policy::custom(|a| {
+                let same = a.previous().first().is_some_and(|f| f.scheme() == a.url().scheme() && f.host_str() == a.url().host_str() && f.port_or_known_default() == a.url().port_or_known_default());
+                if same && a.previous().len() <= 5 { a.follow() } else { a.error("the server sent VaultCtrl to another address") }
+            }))
             .build()
             .expect("HTTP client");
         Api { http, urls, device_id: device_id.into(), device_name: device_name.into(), tokens: Mutex::new(Tokens::default()), on_tokens: Mutex::new(None), client_id: Mutex::new(CLIENT_NAME.into()) }

@@ -190,6 +190,20 @@ impl Kdf {
         if ok { Ok(()) } else { Err(CryptoError::BadKdf) }
     }
 
+    /// How hard these settings make guessing, to compare one with another: PBKDF2's rounds; every
+    /// Argon2id setting counts as stronger than any PBKDF2 one.
+    pub fn strength(&self) -> u64 {
+        match *self {
+            Kdf::Pbkdf2 { iterations } => iterations as u64,
+            Kdf::Argon2id { iterations, memory, .. } => 10_000_000 + iterations as u64 * memory as u64,
+        }
+    }
+
+    /// PBKDF2 under Bitwarden's current minimum of 600,000 rounds (old accounts keep what they had).
+    pub fn is_weak(&self) -> bool {
+        matches!(*self, Kdf::Pbkdf2 { iterations } if iterations < 600_000)
+    }
+
     /// Derives 32 bytes from `secret` and `salt` (slow on purpose: call it off the main thread).
     pub fn derive(&self, secret: &[u8], salt: &[u8]) -> Result<Zeroizing<[u8; 32]>> {
         self.check()?;
@@ -499,6 +513,10 @@ mod tests {
     #[test]
     fn kdf_limits() {
         assert!(Kdf::Pbkdf2 { iterations: 1000 }.check().is_err());
+        assert!(Kdf::Pbkdf2 { iterations: 100_000 }.is_weak() && !Kdf::Pbkdf2 { iterations: 600_000 }.is_weak());
+        assert!(!Kdf::Argon2id { iterations: 3, memory: 64, parallelism: 4 }.is_weak());
+        assert!(Kdf::Pbkdf2 { iterations: 600_000 }.strength() > Kdf::Pbkdf2 { iterations: 100_000 }.strength());
+        assert!(Kdf::Argon2id { iterations: 2, memory: 16, parallelism: 1 }.strength() > Kdf::Pbkdf2 { iterations: 2_000_000 }.strength());
         assert!(Kdf::Argon2id { iterations: 1, memory: 64, parallelism: 4 }.check().is_err());
         assert!(Kdf::Argon2id { iterations: 3, memory: 4096, parallelism: 4 }.check().is_err());
         assert!(Kdf::Argon2id { iterations: 3, memory: 64, parallelism: 4 }.check().is_ok());

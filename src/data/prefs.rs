@@ -126,3 +126,39 @@ pub fn import(json: &str) -> anyhow::Result<Prefs> {
     save(&p);
     Ok(p)
 }
+
+// ---------- The strongest password protection each account has shown ----------
+
+fn kdf_path() -> PathBuf {
+    data_dir().join("kdf-seen.json")
+}
+
+fn kdf_key(base: &str, email: &str) -> String {
+    use sha2::Digest;
+    let d = sha2::Sha256::digest(format!("{}|{}", base.trim().trim_end_matches('/').to_lowercase(), email.trim().to_lowercase()).as_bytes());
+    d[..12].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn kdf_seen() -> std::collections::BTreeMap<String, u64> {
+    std::fs::read(kdf_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+/// The strongest key-stretching setting ([vaultcore::bw::crypto::Kdf::strength]) the server has
+/// given for this account on this phone, if any. A server that later asks for less is refused
+/// before the master password's hash is sent: a hacked server could ask for few rounds to crack it.
+pub fn kdf_floor(base: &str, email: &str) -> Option<u64> {
+    kdf_seen().get(&kdf_key(base, email)).copied()
+}
+
+/// Remembers `strength` for this account when it is the strongest so far.
+pub fn kdf_remember(base: &str, email: &str, strength: u64) {
+    let mut m = kdf_seen();
+    let k = kdf_key(base, email);
+    if m.get(&k).is_none_or(|old| *old < strength) {
+        m.insert(k, strength);
+        let _ = std::fs::create_dir_all(data_dir());
+        if let Ok(j) = serde_json::to_vec(&m) {
+            crate::data::store::write_private(&kdf_path(), &j);
+        }
+    }
+}
