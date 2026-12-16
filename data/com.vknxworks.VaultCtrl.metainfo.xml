@@ -63,6 +63,12 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.0.5" date="2026-12-16">
+      <description>
+        <p>Signing in is refused when the server asks for weaker key stretching than this account used before on this phone, and an account with fewer than 600,000 PBKDF2 rounds gets a warning with advice. A server that redirects to another host shows an error instead of being followed.</p>
+      </description>
+      <url type="details">https://github.com/VoidedKN0X/VaultCtrl-Linux/releases/tag/v1.0.5</url>
+    </release>
     <release version="1.0.4" date="2026-12-16">
       <description>
         <p>Final review on a real phone: layout and text fixes (labels no longer cut off, in all four languages), lower idle CPU use where found, and screenshots for GNOME Software. Details in the commits.</p>
