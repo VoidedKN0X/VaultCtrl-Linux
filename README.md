@@ -1,6 +1,6 @@
 # VaultCtrl for Linux phones
 
-[![Tests](https://github.com/VoidedKN0X/VaultCtrl-Linux/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/VoidedKN0X/VaultCtrl-Linux/actions/workflows/ci.yml)
+[![Tests](https://github.com/VoidedKN0X/VaultCtrl-Linux/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/VoidedKN0X/VaultCtrl-Linux/actions/workflows/ci.yml) [![Latest release](https://img.shields.io/github/v/release/VoidedKN0X/VaultCtrl-Linux?label=release)](https://github.com/VoidedKN0X/VaultCtrl-Linux/releases/latest) [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 
 VaultCtrl is a native password manager for your **Bitwarden** or **Vaultwarden** vault. It speaks the Bitwarden client protocol itself, in Rust: your master password, PIN and keys stay on the phone, and everything is encrypted and decrypted there, exactly as the official Bitwarden apps do it. It works with Bitwarden's US and EU cloud and with self-hosted Bitwarden or Vaultwarden servers.
 
@@ -45,14 +45,6 @@ VaultCtrl is not made by or affiliated with Bitwarden Inc. or the Vaultwarden pr
 
 **Series features**: theme (System, Light, Dark, Black), colour from wallpaper (the phone's accent colour, on by default), reduce transparency, settings backup and restore (JSON, never your vault), You page, English, Dutch, French and German following the phone's language, launcher actions (Quick search, New login, Generator, Lock vault).
 
-## Security
-
-- Cryptography as in the Bitwarden SDK: AES-256-CBC with HMAC-SHA256 cipher strings (the MAC is checked in constant time before anything is decrypted; the old MAC-less type 0 only with an AES-only key, as the SDK does), HKDF-stretched keys, RSA-2048-OAEP for organisation keys, encrypted attachments and Send files. The SDK's own test vectors are part of `cargo test`.
-- Keys and decrypted items wipe their memory when dropped (zeroize); locking drops the keys and the decrypted vault. Text shown in GTK widgets can't be wiped that way, which is why locking also closes every screen.
-- On disk (`~/.local/share/vaultctrl`, mode 0600) everything is sealed with AES-256-GCM under a key kept in the keyring (gnome-keyring): the account (its keys still encrypted with your master key, as on the server), the tokens, the offline copy (still encrypted with the vault's keys) and the PIN- and fingerprint-wrapped keys. The settings file holds no secrets.
-- No secrets are ever logged. The only network traffic is to your Bitwarden/Vaultwarden server, Have I Been Pwned (when you ask), and the icon service (when you turn it on).
-- RSA decryption uses the `rsa` crate, which isn't constant-time (RUSTSEC-2023-0071). It only ever decrypts organisation keys from your own sync, on the phone, with no one able to time it from outside.
-
 ## Install
 
 **With apk (recommended).** Add the [Ctrl apk repository](https://github.com/VoidedKN0X/ctrl-apk) to the phone once (three commands, in its README), then:
@@ -77,6 +69,45 @@ sh install.sh
 This installs VaultCtrl for you in `~/.local` (no root). Fingerprint unlock uses fprintd when it's there. For Duo two-step login, let VaultCtrl open `bitwarden://` links (Settings › On this phone).
 
 A self-hosted server with a certificate from your own CA: add the CA to the phone's trust store (`/usr/local/share/ca-certificates`, then `sudo update-ca-certificates`); VaultCtrl uses the system's certificates. Plain `http://` is only accepted for 127.0.0.1.
+
+## Built by GitHub
+
+**Built by GitHub, not on a personal computer.** Releases are built by [GitHub Actions](.github/workflows/ci.yml)
+from the code in this repository, natively on aarch64 in Alpine edge, after the tests pass; the job that
+builds has no secrets and the job that publishes runs none of the app's code.
+
+**Check a download.** Compare `sha256sum VaultCtrl-Linux-<version>-aarch64-alpine.tar.gz` with the SHA-256 in
+the release notes, and check where it was built with the [GitHub CLI](https://cli.github.com/):
+`gh attestation verify VaultCtrl-Linux-<version>-aarch64-alpine.tar.gz -R VoidedKN0X/VaultCtrl-Linux --signer-workflow VoidedKN0X/ctrl-apk/.github/workflows/app-release.yml`
+(the release workflow is shared by all Ctrl apps and lives in the Ctrl apk repository).
+
+## Privacy
+
+VaultCtrl has no server of its own and no analytics. It only talks to the servers and services you set up or that the app is for, and sends your data, sign-ins and keys nowhere else.
+
+## Security
+
+- Cryptography as in the Bitwarden SDK: AES-256-CBC with HMAC-SHA256 cipher strings (the MAC is checked in constant time before anything is decrypted; the old MAC-less type 0 only with an AES-only key, as the SDK does), HKDF-stretched keys, RSA-2048-OAEP for organisation keys, encrypted attachments and Send files. The SDK's own test vectors are part of `cargo test`.
+- Keys and decrypted items wipe their memory when dropped (zeroize); locking drops the keys and the decrypted vault. Text shown in GTK widgets can't be wiped that way, which is why locking also closes every screen.
+- On disk (`~/.local/share/vaultctrl`, mode 0600) everything is sealed with AES-256-GCM under a key kept in the keyring (gnome-keyring): the account (its keys still encrypted with your master key, as on the server), the tokens, the offline copy (still encrypted with the vault's keys) and the PIN- and fingerprint-wrapped keys. The settings file holds no secrets.
+- No secrets are ever logged. The only network traffic is to your Bitwarden/Vaultwarden server, Have I Been Pwned (when you ask), and the icon service (when you turn it on).
+- RSA decryption uses the `rsa` crate, which isn't constant-time (RUSTSEC-2023-0071). It only ever decrypts organisation keys from your own sync, on the phone, with no one able to time it from outside.
+
+Found a security problem? Please don't open a public issue: [report it privately](https://github.com/VoidedKN0X/VaultCtrl-Linux/security/advisories/new). [SECURITY.md](SECURITY.md) says what counts, which versions get fixes and how releases are built and protected.
+
+## Not possible on Phosh
+
+- **Autofill**: Phosh and GTK have no autofill or credential-provider service that other apps ask, so VaultCtrl can't fill in passwords in other apps or the browser. Quick search with copy (and clipboard clearing) is the replacement.
+- **Typing for you (`vaultctrl --type`)**: not offered. The Wayland virtual-keyboard protocol would let VaultCtrl type into whichever window has focus, but nothing tells it which window or field that is (it could be a chat box or a terminal), and non-ASCII characters depend on the keymap. Sending a password as keystrokes blind isn't safe, so VaultCtrl doesn't.
+- **Passkeys and FIDO2/WebAuthn two-step login**: a native app can't use passkeys or security keys for a Bitwarden server on Phosh (WebAuthn is tied to the web vault's origin and there's no platform authenticator). Passkeys stored with your logins are kept intact. Use an authenticator app or e-mail as two-step method.
+- **SSO, "log in with device" and key-connector accounts**: not supported; these accounts need the master password login.
+- **Bitwarden's new "v2" account encryption** (COSE, XChaCha20-Poly1305): not supported yet. VaultCtrl announces itself as a client older than the version Bitwarden requires for v2 accounts, so such accounts get a clear message instead of an unreadable vault.
+- **Live sync (push)**: Bitwarden's push notifications (SignalR) aren't used; VaultCtrl syncs when it unlocks and when you ask.
+- **Hiding from screenshots and the task switcher**: Phosh has no way for an app to block screenshots or blank its preview.
+- **Multiple accounts at once**: one account at a time (log out to switch).
+- **Username forwarding services** (SimpleLogin, addy.io and others) aren't part of the generator.
+
+Building from source and testing: see [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## The Ctrl series
 
@@ -137,31 +168,6 @@ Native apps for self-hosted services and everyday tools, all with the same desig
 | WakeCtrl | Keep the screen awake, per app or while charging | [WakeCtrl](https://github.com/VoidedKN0X/WakeCtrl) | – |
 | WrtCtrl | Manage your OpenWrt router | [WrtCtrl](https://github.com/VoidedKN0X/WrtCtrl) | [WrtCtrl-Linux](https://github.com/VoidedKN0X/WrtCtrl-Linux) |
 
-## Built by GitHub
-
-**Built by GitHub, not on a personal computer.** Releases are built by [GitHub Actions](.github/workflows/ci.yml)
-from the code in this repository, natively on aarch64 in Alpine edge, after the tests pass; the job that
-builds has no secrets and the job that publishes runs none of the app's code.
-
-**Check a download.** Compare `sha256sum VaultCtrl-Linux-<version>-aarch64-alpine.tar.gz` with the SHA-256 in
-the release notes, and check where it was built with the [GitHub CLI](https://cli.github.com/):
-`gh attestation verify VaultCtrl-Linux-<version>-aarch64-alpine.tar.gz -R VoidedKN0X/VaultCtrl-Linux --signer-workflow VoidedKN0X/ctrl-apk/.github/workflows/app-release.yml`
-(the release workflow is shared by all Ctrl apps and lives in the Ctrl apk repository).
-
-## Licence
+## License
 
 GPL-3.0-only (see LICENSE). The EFF long word list (`data/eff-large-wordlist.txt`) is by the Electronic Frontier Foundation, CC BY 3.0.
-
-## Not possible on Phosh
-
-- **Autofill**: Phosh and GTK have no autofill or credential-provider service that other apps ask, so VaultCtrl can't fill in passwords in other apps or the browser. Quick search with copy (and clipboard clearing) is the replacement.
-- **Typing for you (`vaultctrl --type`)**: not offered. The Wayland virtual-keyboard protocol would let VaultCtrl type into whichever window has focus, but nothing tells it which window or field that is (it could be a chat box or a terminal), and non-ASCII characters depend on the keymap. Sending a password as keystrokes blind isn't safe, so VaultCtrl doesn't.
-- **Passkeys and FIDO2/WebAuthn two-step login**: a native app can't use passkeys or security keys for a Bitwarden server on Phosh (WebAuthn is tied to the web vault's origin and there's no platform authenticator). Passkeys stored with your logins are kept intact. Use an authenticator app or e-mail as two-step method.
-- **SSO, "log in with device" and key-connector accounts**: not supported; these accounts need the master password login.
-- **Bitwarden's new "v2" account encryption** (COSE, XChaCha20-Poly1305): not supported yet. VaultCtrl announces itself as a client older than the version Bitwarden requires for v2 accounts, so such accounts get a clear message instead of an unreadable vault.
-- **Live sync (push)**: Bitwarden's push notifications (SignalR) aren't used; VaultCtrl syncs when it unlocks and when you ask.
-- **Hiding from screenshots and the task switcher**: Phosh has no way for an app to block screenshots or blank its preview.
-- **Multiple accounts at once**: one account at a time (log out to switch).
-- **Username forwarding services** (SimpleLogin, addy.io and others) aren't part of the generator.
-
-Building from source and testing: see [DEVELOPMENT.md](DEVELOPMENT.md).
