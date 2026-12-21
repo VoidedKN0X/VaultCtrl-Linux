@@ -196,9 +196,6 @@ pub fn open(w: &Window) {
         return;
     }
     let win = adw::Window::builder().title(t("Quick search")).default_width(400).default_height(640).width_request(360).height_request(294).application(w.app()).build();
-    if crate::test_mode() {
-        win.add_css_class("devel");
-    }
     let toasts = adw::ToastOverlay::new();
     let tv = adw::ToolbarView::new();
     let hb = adw::HeaderBar::builder().show_title(false).css_classes(["home-top"]).build();
