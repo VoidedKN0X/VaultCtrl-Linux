@@ -4,6 +4,10 @@ What changed in each release of VaultCtrl for Linux, newest first. Every release
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.VaultCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.8 (2026-12-22)
+
+If the keyring does not answer at start, VaultCtrl no longer risks making a new key in place of the one your vault copy is sealed with. Messages about a failed connection or a file that cannot be read or written no longer show the system's own text such as "Connection refused (os error 111)": they say what happened in plain words, in English, Dutch, French and German.
+
 ## v1.0.7 (2026-12-22)
 
 A page title that does not fit next to its buttons (for example Nouveau Send de fichier in French) now goes on two lines instead of being cut off.
