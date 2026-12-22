@@ -78,7 +78,7 @@ button.pin-key { min-width: 72px; min-height: 56px; font-size: 16.5pt; border-ra
 headerbar.ctrl-backbar { padding: 12px 14px 8px 14px; min-height: 48px; background: var(--window-bg-color); box-shadow: none; }
 headerbar.ctrl-backbar .start > .square-button { margin-right: 14px; }
 headerbar.ctrl-backbar .square-button image { -gtk-icon-size: 20px; }
-.back-title { font-size: 15pt; font-weight: 700; letter-spacing: -0.2px; }
+.back-title { font-size: 15pt; font-weight: 700; letter-spacing: -0.2px; line-height: 1.1; }
 .back-sub { font-family: monospace; font-size: 9pt; color: var(--ctrl-muted); }
 /* "home-top", not "top-bar": libadwaita already gives every toolbar view's top bar slot that class, so
    the bars were indented twice. A header bar adds 6 of its own: the wordmark (8 margin) lands 20 in, the
