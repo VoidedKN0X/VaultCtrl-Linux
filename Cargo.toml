@@ -40,7 +40,9 @@ sha2 = "0.10"
 hkdf = "0.12"
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 argon2 = { version = "0.5", default-features = false, features = ["alloc", "zeroize"] }
-rsa = { version = "0.9", default-features = false, features = ["std", "sha2"] }
+rsa = { version = "0.10", default-features = false, features = ["std", "encoding"] }
+# The digest generation rsa 0.10 works with (SHA-1 is what Bitwarden wraps organisation keys with).
+sha1-oaep = { package = "sha1", version = "0.11", default-features = false }
 ed25519-dalek = { version = "2", default-features = false, features = ["std", "rand_core", "zeroize"] }
 zeroize = { version = "1", features = ["derive"] }
 aes-gcm = "0.10"

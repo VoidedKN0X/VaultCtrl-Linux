@@ -39,7 +39,7 @@ VaultCtrl is not made by or affiliated with Bitwarden Inc. or the Vaultwarden pr
 
 **Vault health**: weak passwords (a zxcvbn-like estimate), reused passwords, exposed passwords (Have I Been Pwned with k-anonymity: only the first 5 characters of each password's SHA-1 leave the phone), websites on plain http://; check one password from the editor.
 
-**Locking**: master password, PIN (Bitwarden's PIN unlock: the user key wrapped by a key your account's KDF makes from the PIN; optionally only after the master password was used once since VaultCtrl started; after 5 wrong PINs the master password is needed) and fingerprint (fprintd; needs the master password or PIN after the phone restarts and every 72 hours). Vault timeout: immediately, 1-30 minutes, 1 or 4 hours, when VaultCtrl restarts, or never; lock or log out when it runs out; lock when the phone locks.
+**Locking**: master password, PIN (Bitwarden's PIN unlock: the user key wrapped by a key your account's KDF makes from the PIN; optionally only after the master password was used once since VaultCtrl started; after 5 wrong PINs the master password is needed; the count is also kept in the keyring, so putting an older copy of VaultCtrl's files back doesn't give new tries) and fingerprint (fprintd; needs the master password or PIN after the phone restarts and every 72 hours). Vault timeout: immediately, 1-30 minutes, 1 or 4 hours, when VaultCtrl restarts, or never; lock or log out when it runs out; lock when the phone locks its screen or goes to sleep.
 
 **Quick search** (instead of autofill, see below): a small window to find an item and copy its username, password, code or card number, from the launcher's long-press menu, `vaultctrl --quick` or Ctrl+K. It unlocks first when needed.
 
@@ -61,8 +61,8 @@ On the phone:
 
 ```
 sudo apk add gtk4.0 libadwaita gnome-keyring
-tar xzf VaultCtrl-Linux-1.0.0-aarch64-alpine.tar.gz
-cd VaultCtrl-Linux-1.0.0-aarch64-alpine
+tar xzf VaultCtrl-Linux-<version>-aarch64-alpine.tar.gz
+cd VaultCtrl-Linux-<version>-aarch64-alpine
 sh install.sh
 ```
 

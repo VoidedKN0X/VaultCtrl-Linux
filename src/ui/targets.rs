@@ -52,6 +52,11 @@ pub fn open_target(w: &Window, target: &str) {
         "send-new" => {
             crate::ui::home::select_tab("send");
         }
+        // Test builds: "pin:147258" turns PIN unlock on (kept after a restart) without the dialog.
+        #[cfg(feature = "testhooks")]
+        t if t.starts_with("pin:") => crate::ui::lock::enable_pin(w, Zeroizing::new(t[4..].to_string()), true, |ok| eprintln!("VAULTCTRL-TEST pin set: {ok}")),
+        #[cfg(feature = "testhooks")]
+        "toast" => w.toast("A message that is long enough to wrap over two lines"),
         "you" => w.push(&crate::ui::you::page(w)),
         "health" => w.push(&crate::ui::health::page(w)),
         "folders" => w.push(&crate::ui::folders::page(w)),

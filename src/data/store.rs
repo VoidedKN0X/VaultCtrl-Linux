@@ -81,6 +81,7 @@ pub fn forget_all() {
         }
         let _ = std::fs::remove_file(p);
     }
+    forget_failures();
     keys::delete(keys::BIOMETRIC);
     keys::delete(keys::AUTO);
     if let Ok(mut m) = MEMORY_PIN.lock() {
@@ -136,13 +137,80 @@ pub struct Unlock {
 /// The PIN-wrapped key while it lives only in memory ("ask for the master password after a restart").
 static MEMORY_PIN: Mutex<Option<String>> = Mutex::new(None);
 
+/// The wrong-PIN count as the keyring remembers it (None: not asked yet, or the keyring didn't
+/// answer). The count is kept there as well as in unlock.bin, so putting an older copy of that file
+/// back doesn't hand out five new tries.
+static KEYRING_FAILURES: Mutex<Option<u32>> = Mutex::new(None);
+/// The keyring item's kind, the same in every Ctrl app (application = the app id).
+const LOCK_MARK: &str = "lock-mark";
+
+/// Unit tests and test instances that keep their keys in files have no keyring to ask.
+fn keyring_mark_off() -> bool {
+    cfg!(test) || keys::keys_in_files()
+}
+
+fn keyring_failures() -> u32 {
+    if keyring_mark_off() {
+        return 0;
+    }
+    if let Some(n) = KEYRING_FAILURES.lock().ok().and_then(|g| *g) {
+        return n;
+    }
+    match keys::item_get(LOCK_MARK) {
+        Ok(b) => {
+            let n = b.and_then(|b| serde_json::from_slice::<crate::data::guard::Mark>(&b).ok()).map(|m| m.failed).unwrap_or(0);
+            if let Ok(mut g) = KEYRING_FAILURES.lock() {
+                *g = Some(n);
+            }
+            n
+        }
+        // No answer: go by the file, and ask again next time.
+        Err(()) => 0,
+    }
+}
+
+/// Which wrong-PIN count holds: the larger of the file's and the keyring's.
+fn merged_failures(file: u32, keyring: u32) -> u32 {
+    file.max(keyring)
+}
+
+/// The keyring's copy of the wrong-PIN count follows the file's (a wrong PIN, a right one).
+fn remember_failures(n: u32) {
+    if keyring_mark_off() || KEYRING_FAILURES.lock().ok().and_then(|g| *g) == Some(n) {
+        return;
+    }
+    if keys::item_put(LOCK_MARK, serde_json::to_vec(&crate::data::guard::Mark { on: true, failed: n, wait_ms: 0 }).unwrap_or_default()) {
+        if let Ok(mut g) = KEYRING_FAILURES.lock() {
+            *g = Some(n);
+        }
+    }
+}
+
+/// The PIN was turned off, or the account left this phone: the keyring forgets the count.
+fn forget_failures() {
+    if keyring_mark_off() {
+        return;
+    }
+    keys::item_delete(LOCK_MARK);
+    if let Ok(mut g) = KEYRING_FAILURES.lock() {
+        *g = Some(0);
+    }
+}
+
 pub fn unlock_state() -> Unlock {
-    load_sealed("unlock.bin").and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    let mut u: Unlock = load_sealed("unlock.bin").and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    if u.pin_set {
+        u.pin_failures = merged_failures(u.pin_failures, keyring_failures());
+    }
+    u
 }
 
 pub fn save_unlock(u: &Unlock) {
     if let Ok(j) = serde_json::to_vec(u) {
         save_sealed("unlock.bin", &j);
+    }
+    if u.pin_set {
+        remember_failures(u.pin_failures);
     }
 }
 
@@ -168,6 +236,9 @@ pub fn pin_protected() -> Option<String> {
 pub fn set_pin_protected(wrapped: Option<String>, persistent: bool, length: usize, pin_encrypted: String) {
     if let Ok(mut m) = MEMORY_PIN.lock() {
         *m = if persistent { None } else { wrapped.clone() };
+    }
+    if wrapped.is_none() {
+        forget_failures();
     }
     update_unlock(|u| {
         u.pin_set = wrapped.is_some();
@@ -231,4 +302,17 @@ pub fn wrap_with(kind: &'static str, user_key: &[u8]) -> Option<String> {
 pub fn unwrap_with(kind: &'static str, wrapped: &str) -> Option<zeroize::Zeroizing<Vec<u8>>> {
     let k = keys::get(kind, false)?;
     keys::open(&k, &keys::unb64(wrapped)?).map(zeroize::Zeroizing::new)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_larger_wrong_pin_count_holds() {
+        // An older copy of unlock.bin put back (0) doesn't undo what the keyring counted (4).
+        assert_eq!(super::merged_failures(0, 4), 4);
+        // A keyring that lost its item doesn't undo the file's count either.
+        assert_eq!(super::merged_failures(5, 0), 5);
+        assert_eq!(super::merged_failures(2, 2), 2);
+        assert!(super::merged_failures(0, 5) >= super::MAX_PIN_FAILURES);
+    }
 }

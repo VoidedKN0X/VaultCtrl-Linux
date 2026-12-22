@@ -155,6 +155,8 @@ fn activate(_app: &adw::Application) {
 }
 
 fn main() -> glib::ExitCode {
+    // No core dumps: they would hold the unlocked vault's keys.
+    data::guard::harden_process();
     let mut args: Vec<String> = std::env::args().collect();
     let _ = rt::rt();
     gio::resources_register_include!("vaultctrl.gresource").expect("bundled resources");

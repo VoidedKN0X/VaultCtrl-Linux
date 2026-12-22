@@ -117,6 +117,40 @@ pub fn delete(kind: &'static str) {
     });
 }
 
+/// A small plain item of this app in the keyring (not a key): the app lock's state. Ok(None): the
+/// keyring answered and has none. Err: it didn't answer.
+pub fn item_get(kind: &'static str) -> Result<Option<Vec<u8>>, ()> {
+    block(async move {
+        let Some(kr) = keyring().await else { return Some(Err(())) };
+        let Ok(items) = kr.search_items(&attrs(kind)).await else { return Some(Err(())) };
+        match items.first() {
+            Some(i) => Some(i.secret().await.map(|s| Some(s.to_vec())).map_err(|_| ())),
+            None => Some(Ok(None)),
+        }
+    })
+    .unwrap_or(Err(()))
+}
+
+pub fn item_put(kind: &'static str, value: Vec<u8>) -> bool {
+    block(async move {
+        let Some(kr) = keyring().await else { return false };
+        kr.create_item(&label(kind), &attrs(kind), value, true).await.is_ok()
+    })
+}
+
+pub fn item_delete(kind: &'static str) {
+    block(async move {
+        if let Some(kr) = keyring().await {
+            let _ = kr.delete(&attrs(kind)).await;
+        }
+    });
+}
+
+/// Whether this (test) instance keeps its keys in files instead of the keyring.
+pub fn keys_in_files() -> bool {
+    test_keys_dir().is_some()
+}
+
 /// Test instances on a machine without a usable keyring (headless checks on the PC):
 /// VAULTCTRL_TEST_KEYS_DIR keeps the keys as files there instead. Never in normal use.
 fn test_keys_dir() -> Option<std::path::PathBuf> {

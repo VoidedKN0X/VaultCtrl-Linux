@@ -95,24 +95,22 @@ fn timeout_now() {
     }
 }
 
-/// Phosh's lock screen (org.gnome.ScreenSaver ActiveChanged) locks the vault too, when chosen.
+/// The phone locking its screen or going to sleep (the login service's Lock and PrepareForSleep
+/// signals and the shell's screen saver) locks the vault too, when chosen.
 pub fn watch_phone_lock() {
-    gio::bus_get(gio::BusType::Session, gio::Cancellable::NONE, |c| {
-        let Ok(conn) = c else { return };
-        #[allow(deprecated)]
-        conn.signal_subscribe(None, Some("org.gnome.ScreenSaver"), Some("ActiveChanged"), Some("/org/gnome/ScreenSaver"), None, gio::DBusSignalFlags::NONE, |_, _, _, _, _, params| {
-            if params.get::<(bool,)>().is_some_and(|(on,)| on) && prefs::load().lock_with_phone {
-                if let Some(w) = Window::current() {
-                    if w.unlocked() {
-                        if prefs::load().timeout_action == "logout" && prefs::load().vault_timeout == 0 {
-                            w.logout();
-                        } else {
-                            w.lock();
-                        }
-                    }
+    crate::data::guard::on_screen_lock(|| {
+        if !prefs::load().lock_with_phone {
+            return;
+        }
+        if let Some(w) = Window::current() {
+            if w.unlocked() {
+                if prefs::load().timeout_action == "logout" && prefs::load().vault_timeout == 0 {
+                    w.logout();
+                } else {
+                    w.lock();
                 }
             }
-        });
+        }
     });
 }
 

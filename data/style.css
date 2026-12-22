@@ -93,6 +93,7 @@ headerbar.ctrl-backbar .square-button image { -gtk-icon-size: 20px; }
 .ctrl-meta { font-family: monospace; font-size: 9pt; color: var(--ctrl-muted); }
 .ctrl-segment { background: var(--ctrl-raised); border-radius: 999px; padding: 4px; }
 .ctrl-segment > button { border-radius: 999px; min-height: 38px; background: transparent; color: var(--ctrl-muted); font-weight: 600; box-shadow: none; padding: 0 6px; }
+.ctrl-segment.tight > button { font-size: 12px; padding: 0 4px; }
 .ctrl-segment > button:checked { background: var(--ctrl-tab-fill); color: var(--ctrl-tab-ink); }
 .ctrl-chip { font-family: monospace; font-size: 9pt; font-weight: 600; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--ctrl-chip-border); }
 .ctrl-chip.warn { color: var(--ctrl-warning); border-color: var(--ctrl-warning); }
@@ -133,3 +134,5 @@ textview.notes-edit, textview.notes-edit > text { background: transparent; }
 /* Quick search */
 .quick-copy { min-width: 44px; min-height: 40px; padding: 0 10px; border-radius: 14px; background: var(--ctrl-raised); }
 .quick-name { font-weight: 600; }
+/* Messages above the floating tab bar. */
+toastoverlay.above-bar > toast { margin-bottom: 76px; }

@@ -341,11 +341,11 @@ impl EncString {
         String::from_utf8(b.to_vec()).map_err(|_| CryptoError::Decrypt)
     }
 
-    pub fn decrypt_rsa(&self, private: &rsa::RsaPrivateKey) -> Result<Zeroizing<Vec<u8>>> {
+    pub fn decrypt_rsa(&self, private: &rsa::PrivateKey) -> Result<Zeroizing<Vec<u8>>> {
         let EncString::Rsa { typ, data } = self else { return Err(CryptoError::WrongKey) };
         let r = match typ {
-            3 | 5 => private.decrypt(rsa::Oaep::new::<Sha256>(), data),
-            _ => private.decrypt(rsa::Oaep::new::<sha1::Sha1>(), data),
+            3 | 5 => private.decrypt(rsa::Oaep::<rsa::sha2::Sha256>::new(), data),
+            _ => private.decrypt(rsa::Oaep::<sha1_oaep::Sha1>::new(), data),
         };
         r.map(Zeroizing::new).map_err(|_| CryptoError::Rsa)
     }
@@ -408,9 +408,9 @@ pub fn decrypt_buffer(buf: &[u8], key: &SymKey) -> Result<Zeroizing<Vec<u8>>> {
 // ---------------------------------------------------------------------------------------- RSA
 
 /// The account's RSA private key (PKCS#8 DER, decrypted with the user key).
-pub fn private_key(der: &[u8]) -> Result<rsa::RsaPrivateKey> {
+pub fn private_key(der: &[u8]) -> Result<rsa::PrivateKey> {
     use rsa::pkcs8::DecodePrivateKey;
-    rsa::RsaPrivateKey::from_pkcs8_der(der).map_err(|_| CryptoError::Rsa)
+    rsa::PrivateKey::from_pkcs8_der(der).map_err(|_| CryptoError::Rsa)
 }
 
 // ---------------------------------------------------------------------------------------- Send
@@ -530,17 +530,22 @@ mod tests {
         assert_ne!(a.enc, SymKey::shareable(&[8u8; 16], "send", Some("send")).enc);
     }
 
+    /// A private key (PKCS#8) and two wrapped organisation keys written with the RSA library of
+    /// VaultCtrl 1.0.5 (rsa 0.9): they still open after the library update, with SHA-1 (type 4, what
+    /// Bitwarden uses) and SHA-256 (type 3).
     #[test]
-    fn rsa_oaep_sha1() {
-        use rsa::pkcs8::EncodePrivateKey;
-        let mut rng = rand::rngs::OsRng;
-        let pk = rsa::RsaPrivateKey::new(&mut rng, 2048).unwrap();
-        let der = pk.to_pkcs8_der().unwrap();
-        let back = private_key(der.as_bytes()).unwrap();
-        let org = SymKey::generate();
-        let ct = pk.to_public_key().encrypt(&mut rng, rsa::Oaep::new::<sha1::Sha1>(), &org.to_bytes()).unwrap();
-        let es = EncString::parse(&format!("4.{}", b64(&ct))).unwrap();
-        let k = SymKey::from_bytes(&es.decrypt_rsa(&back).unwrap()).unwrap();
-        assert_eq!(k.enc, org.enc);
+    fn rsa_oaep_written_by_the_released_version() {
+        const DER: &str = "MIIEvwIBADANBgkqhkiG9w0BAQEFAASCBKkwggSlAgEAAoIBAQD8YkzzhuJAWoFqvx4Gi4NA7XjAPMKV6NJKvQf6qK1s35aeu8jIOrqttPB8MrhnhbGVqiCcBGhXGI8tsozAm1wIWPbEwTzPy+C9K/TuIUkmegwwaJfB3/+mjsxx/poW3LFovps7BNbwutxu0wCrZN1fdD/84jlJcuVsQFu7DDddoRliRSDrlaStn6gzAnwdh30xW+QvQ8apKUembnMYDsilezobXrK29ylapF5js9nUpQlZmZavN1VG73zxFSeWgzcN8Hj0YWA4c0NE0ive0SPZ2DhS9efSp33gGVbnXFUv3I++o9RqKqM0CO1VKlBn1ZYRMe1Rm7NzcHgd7++gjHpjAgMBAAECggEBAPXHjQTDYGYnPU0FHWpmRsXd/O/Iu/5dIx2hhLm3tlwGSZn/aYKEnvM299MbWbWG3u/PI76MFEhtJFHuRV/0a+W9LWNig6Qg+ZV/zyBvzdrolCI4WUF2sHI1Mif5N3n4JdTJekY5alA4yR4r4cUHjwW8IexVKlC60W1gJ3S6atiDcS2qlCrXuuj21u/Qz6t5hwDmxn6NG6YBDSPyqUrJrjlKoM3gZNDFaTnboLOnE8f+chjOw3aK909KJMcTGtxR/xEA8L/9qXskD8nwAvp17QZ0Xd2UlkF3pwWGej4pC+pUEg0Xf+1Ic+OBEiaQ+O3OVLBZA5RWgB5VDGUKBFxLG4ECgYEA/MvP6CFLgsaoa+1sOZZYmzT9wuD5CVt9w6lITFc4WW/cp7VUrRg6um6cOO3FYorsGhpb1BTsLEWEcjuKWybKRqoXkLP6RMy3UYeeS6lZCqNxAxLWdrK9hoXtYor8D9cQ8TnFs2URNzEOuYKIm6tdMQw3R+J147qiLCV2lHlJPiECgYEA/5Umt1YiixaF5YguYYqKKKDqCqla1NgsIfnsw0dgPNVdQwgmM5lqlvTOB8wLPHrqEBXZxunZYVx7SWgacDbXPeO7HxKDc7orjhPw0EprdyTsy1UE5Y9utZ7mnl37vjSbVuQiazkhaE407VklMZekkD+8VlQpCuYu8lhQoRMYwAMCgYAuIyCB1DnM12b7s6xR4k+vm/9IZvjsrUcJw8aPMEf3gsP5081tfgOR7QgUF8kzj/lBVlg2H89u0Q04MAezVSQLu5Vrcn2VuusmNSM92d2HZIcGsZR0u3B9scm+d3FDjtPnwsyDTknTEeAHGXzHNIJgpkMcmoc7ld9tQTUgKfalIQKBgQDCiOlmJLa4PVV/Jw9+iO+uCwT5Rnxvg3bcCZov7PUQeKq66coB/mUGL6Feh+2JhFkCE0+muroOBFGGxylQfj2IyvzTosjRXkPmqcDjGbIAhueBwN2wSWNP9Hm+0vRZizstgQm9qUeHV/erLO5FeBH3Bbw5zWdL93aGWbhNUfbFtwKBgQDbT+RlOhcM1sGL/S4DbyyMGSSo2MCN74LeXLgLaQGnWH7ohOCUWDceUD53pXKXOcymS4ISrD6y8POh+Nx8ojagBoMjQ/2Vf03EliFl4FqimsHJUVoVYAt0O0xhN0KNwEo/WmpTgGoGKAYDmKUjVcCjOa0x66waaCAb7m4GRvY0kA==";
+        const SHA1: &str = "AU0EXxg22/vH7Jqg2Wya8O6K3hLUJ5gAceJDgURLRMeJZjJ+6NnAq06BojOwW1rggQfM2chTHu4tFKBMjcpQjDv9Z7YA7kldFONFKQEPQ1gAEX2zcypqdepMlmZoKdHAko3CPB3GLdrXLsvo7S7cpraXOTye5BMDfbmTulsQFn6Tp0G5WCquZSFHR8hoTtrra3M+BnUd9jMBTmIuAHeOPm0kRZvsDtAMBzeGPkO+sviZmbzfA6G7Ww2g5Pmou/+T/X0akCGiymJxl3YNKjMcMzUA+uJKVoZr09khUbQ9TgFtLapr2mVVgtBCiPTyfK7udAUdfYz97WQBtuztJlv79w==";
+        const SHA256: &str = "ujAUKyKRv2W8aVTlWSbaoopcREmyyCm3u+wyNGz79Rmhy8HLbOv9bLnA3q2BMWMYFQdQ/pU4aOVDJIgFL+AJC1zT7Rzr6+/X/PlFdMs0X7rNXgZuY1VfaFzIbvGSGp88oOWQmGauRLinEOwumIj1j3rrgLI/TR4nkjh8rS8e5PTkziYJ4q2YX36jpknHIc3MY+hcOS2t+JOimcDetMqEQRpMtcTQC9rtah91BedLW0sCL/lsPu6ICt2un+wu+gurZEnRmGBxMynjFB0jHBHvUvRBUYfEkyFnVJZYA9AUe/k4ammK38C4SF9cTqmYAAV3iJkihRk8vWYkT9Lb2yZPGw==";
+        let key = private_key(&unb64(DER).unwrap()).unwrap();
+        for (typ, ct) in [(4, SHA1), (3, SHA256)] {
+            let es = EncString::parse(&format!("{typ}.{ct}")).unwrap();
+            assert_eq!(es.decrypt_rsa(&key).unwrap().as_slice(), &[0x5au8; 64][..]);
+        }
+        // The wrong padding hash is refused, not misread.
+        assert!(EncString::parse(&format!("3.{SHA1}")).unwrap().decrypt_rsa(&key).is_err());
+        // A damaged key file is an error.
+        assert!(private_key(&unb64(DER).unwrap()[..100]).is_err());
     }
 }

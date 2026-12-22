@@ -67,13 +67,20 @@ pub fn secondary(label: &str) -> gtk::Button {
 
 /// A row of pill buttons, one of them chosen (Quick save, send mode).
 pub fn segment(options: &[(&str, String)], selected: &str, on_pick: impl Fn(&str) + 'static) -> gtk::Box {
-    let b = gtk::Box::builder().homogeneous(true).spacing(4).css_classes(["ctrl-segment"]).build();
+    // Each part as wide as its name needs and the rest shared out: with equal widths "Wachtwoordzin"
+    // and "Gebruikersnaam" were cut although "Wachtwoord" next to them had room to spare.
+    let b = gtk::Box::builder().homogeneous(false).spacing(4).css_classes(["ctrl-segment"]).build();
+    // Three long names (Dutch, French) don't fit a phone's width at the usual size: a little smaller
+    // then, instead of two of them cut off with "…".
+    if options.len() >= 3 && options.iter().map(|(_, l)| l.chars().count()).sum::<usize>() > 34 {
+        b.add_css_class("tight");
+    }
     let on_pick = std::rc::Rc::new(on_pick);
     let mut first: Option<gtk::ToggleButton> = None;
     for (key, label) in options {
         // Labels shrink with an ellipsis, so long translations never widen the screen.
         let l = gtk::Label::builder().label(label.as_str()).ellipsize(gtk::pango::EllipsizeMode::End).width_chars(3).build();
-        let tb = gtk::ToggleButton::builder().child(&l).active(*key == selected).css_classes(["seg"]).tooltip_text(label.as_str()).build();
+        let tb = gtk::ToggleButton::builder().child(&l).active(*key == selected).hexpand(true).css_classes(["seg"]).tooltip_text(label.as_str()).build();
         if let Some(f) = &first {
             tb.set_group(Some(f));
         } else {
