@@ -115,13 +115,26 @@ pub fn tr(s: &str) -> String {
     }
 }
 
+/// "the server answered 502 Bad Gateway" split into its sentence and the status.
+fn answered(s: &str) -> Option<(&'static str, &str)> {
+    ["the server answered {status}", "the storage answered {status}"].into_iter().find_map(|t| Some((t, s.strip_prefix(t.strip_suffix("{status}")?)?)))
+}
+
+/// One part of an error's chain in the phone's language.
+fn part(s: &str) -> String {
+    match answered(s) {
+        Some((t, status)) => tr(t).replace("{status}", status),
+        None => tr(s),
+    }
+}
+
 /// An error for people: each part of its chain translated, the first letter capitalised.
 pub fn err(e: &anyhow::Error) -> String {
     let text = format!("{e:#}");
     // The HTTP library's own detail (URLs, "client error (SendRequest)", …) means nothing to you:
     // only what VaultCtrl says about it.
     let raw = ["error sending request", "client error", "error decoding", "error following redirect", "operation timed out", "dns error", "tcp connect error", "connection closed", "invalid certificate"];
-    let mut out: Vec<String> = text.split(": ").take_while(|s| !raw.iter().any(|r| s.starts_with(r))).map(tr).collect();
+    let mut out: Vec<String> = text.split(": ").take_while(|s| !raw.iter().any(|r| s.starts_with(r))).map(part).collect();
     if out.is_empty() {
         out.push(tr("couldn't reach the server"));
     }
@@ -148,6 +161,16 @@ mod err_tests {
         assert_eq!(super::err(&e), "Couldn't reach the server");
         let e = anyhow::anyhow!("rate limited");
         assert_eq!(super::err(&e), "Rate limited");
+        let e = anyhow::anyhow!("the server answered 502 Bad Gateway").context("couldn't sync");
+        assert_eq!(super::err(&e), "Couldn't sync: the server answered 502 Bad Gateway");
+    }
+
+    /// The status isn't part of the text that is looked up.
+    #[test]
+    fn a_status_keeps_the_sentence() {
+        assert_eq!(super::answered("the server answered 502 Bad Gateway"), Some(("the server answered {status}", "502 Bad Gateway")));
+        assert_eq!(super::answered("the storage answered 403"), Some(("the storage answered {status}", "403")));
+        assert_eq!(super::answered("the server didn't return the item"), None);
     }
 }
 
