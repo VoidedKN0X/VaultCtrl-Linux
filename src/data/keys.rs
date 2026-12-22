@@ -5,6 +5,7 @@
 //! "never lock" key. Each is 32 random bytes, made the first time; test instances
 //! (VAULTCTRL_TEST=1) use their own items (application = com.vknxworks.VaultCtrl.Test).
 
+use super::guard::Secret;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -18,18 +19,14 @@ pub const DATA: &str = "data-key";
 pub const BIOMETRIC: &str = "unlock-biometric";
 pub const AUTO: &str = "never-lock";
 
-fn attrs(kind: &str) -> HashMap<&str, &str> {
-    HashMap::from([("application", crate::app_id()), ("kind", kind)])
-}
-
 fn label(kind: &str) -> String {
     format!("VaultCtrl {kind}")
 }
 
-async fn keyring() -> Option<oo7::Keyring> {
-    let kr = oo7::Keyring::new().await.ok()?;
-    let _ = kr.unlock().await;
-    Some(kr)
+/// The keyring item of this app with that kind, through the series' one keyring function. Err: the
+/// keyring didn't answer or refused.
+async fn keyring(kind: &str, what: Secret) -> Result<Option<Vec<u8>>, ()> {
+    super::guard::keyring(crate::app_id(), kind, what).await
 }
 
 /// Runs `fut` to completion from any thread (the GTK main thread or a Tokio worker).
@@ -71,17 +68,14 @@ pub fn get(kind: &'static str, create: bool) -> Option<[u8; 32]> {
         return Some(key);
     }
     let key = block(async move {
-        let kr = keyring().await?;
-        if let Ok(items) = kr.search_items(&attrs(kind)).await {
-            if let Some(item) = items.first() {
-                if let Ok(s) = item.secret().await {
-                    let b = base64::engine::general_purpose::STANDARD.decode(s.as_bytes()).ok()?;
-                    if b.len() == 32 {
-                        let mut k = [0u8; 32];
-                        k.copy_from_slice(&b);
-                        return Some(k);
-                    }
-                }
+        // A keyring that didn't answer is never taken for "no key yet": making a new key then would
+        // replace the one everything on disk is sealed with.
+        if let Some(s) = keyring(kind, Secret::Get).await.ok()? {
+            let b = base64::engine::general_purpose::STANDARD.decode(&s).ok()?;
+            if b.len() == 32 {
+                let mut k = [0u8; 32];
+                k.copy_from_slice(&b);
+                return Some(k);
             }
         }
         if !create {
@@ -90,7 +84,7 @@ pub fn get(kind: &'static str, create: bool) -> Option<[u8; 32]> {
         let mut k = [0u8; 32];
         rand::thread_rng().fill_bytes(&mut k);
         let v = base64::engine::general_purpose::STANDARD.encode(k);
-        kr.create_item(&label(kind), &attrs(kind), v.into_bytes(), true).await.ok()?;
+        keyring(kind, Secret::Put { label: label(kind), value: v.into_bytes() }).await.ok()?;
         Some(k)
     })?;
     if let Ok(mut c) = CACHE.lock() {
@@ -111,9 +105,7 @@ pub fn delete(kind: &'static str) {
         return;
     }
     block(async move {
-        if let Some(kr) = keyring().await {
-            let _ = kr.delete(&attrs(kind)).await;
-        }
+        let _ = keyring(kind, Secret::Delete).await;
     });
 }
 
@@ -121,28 +113,20 @@ pub fn delete(kind: &'static str) {
 /// keyring answered and has none. Err: it didn't answer.
 pub fn item_get(kind: &'static str) -> Result<Option<Vec<u8>>, ()> {
     block(async move {
-        let Some(kr) = keyring().await else { return Some(Err(())) };
-        let Ok(items) = kr.search_items(&attrs(kind)).await else { return Some(Err(())) };
-        match items.first() {
-            Some(i) => Some(i.secret().await.map(|s| Some(s.to_vec())).map_err(|_| ())),
-            None => Some(Ok(None)),
-        }
+        Some(keyring(kind, Secret::Get).await)
     })
     .unwrap_or(Err(()))
 }
 
 pub fn item_put(kind: &'static str, value: Vec<u8>) -> bool {
     block(async move {
-        let Some(kr) = keyring().await else { return false };
-        kr.create_item(&label(kind), &attrs(kind), value, true).await.is_ok()
+        keyring(kind, Secret::Put { label: label(kind), value }).await.is_ok()
     })
 }
 
 pub fn item_delete(kind: &'static str) {
     block(async move {
-        if let Some(kr) = keyring().await {
-            let _ = kr.delete(&attrs(kind)).await;
-        }
+        let _ = keyring(kind, Secret::Delete).await;
     });
 }
 

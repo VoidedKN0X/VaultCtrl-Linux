@@ -262,7 +262,7 @@ fn backup_group(w: &Window) -> adw::PreferencesGroup {
             let Some(path) = r.ok().and_then(|f| f.path()) else { return };
             match std::fs::write(&path, prefs::export()) {
                 Ok(()) => w3.toast(t("Settings saved")),
-                Err(e) => w3.toast(&e.to_string()),
+                Err(e) => w3.toast(&crate::plain::cause(&e.to_string())),
             }
         });
     }));
@@ -281,7 +281,7 @@ fn backup_group(w: &Window) -> adw::PreferencesGroup {
                     w3.toast(t("Settings restored"));
                     w3.show_vault();
                 }
-                Err(e) => w3.toast(&e.to_string()),
+                Err(e) => w3.toast(&crate::plain::cause(&e.to_string())),
             }
         });
     }));
