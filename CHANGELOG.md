@@ -4,6 +4,10 @@ What changed in each release of VaultCtrl for Linux, newest first. Every release
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.VaultCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.7 (2026-12-22)
+
+A page title that does not fit next to its buttons (for example Nouveau Send de fichier in French) now goes on two lines instead of being cut off.
+
 ## v1.0.6 (2026-12-22)
 
 A security update of the RSA library that opens organisation keys. Wrong PIN tries are now also counted in the keyring, so restoring an older copy of the app files gives no new tries, and VaultCtrl also locks when the phone goes to sleep. The password generator shows its three types in full in Dutch and French. Tapping the tab you are already on scrolls to the top, and messages show above the tab bar.
