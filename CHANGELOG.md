@@ -4,6 +4,10 @@ What changed in each release of VaultCtrl for Linux, newest first. Every release
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.VaultCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.6 (2026-12-22)
+
+A security update of the RSA library that opens organisation keys. Wrong PIN tries are now also counted in the keyring, so restoring an older copy of the app files gives no new tries, and VaultCtrl also locks when the phone goes to sleep. The password generator shows its three types in full in Dutch and French. Tapping the tab you are already on scrolls to the top, and messages show above the tab bar.
+
 ## v1.0.5 (2026-12-16)
 
 Signing in is refused when the server asks for weaker key stretching than this account used before on this phone, and an account with fewer than 600,000 PBKDF2 rounds gets a warning with advice. A server that redirects to another host shows an error instead of being followed.

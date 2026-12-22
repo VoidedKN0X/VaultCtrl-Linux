@@ -63,6 +63,12 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.0.6" date="2026-12-22">
+      <description>
+        <p>A security update of the RSA library that opens organisation keys. Wrong PIN tries are now also counted in the keyring, so restoring an older copy of the app files gives no new tries, and VaultCtrl also locks when the phone goes to sleep. The password generator shows its three types in full in Dutch and French. Tapping the tab you are already on scrolls to the top, and messages show above the tab bar.</p>
+      </description>
+      <url type="details">https://github.com/VoidedKN0X/VaultCtrl-Linux/releases/tag/v1.0.6</url>
+    </release>
     <release version="1.0.5" date="2026-12-16">
       <description>
         <p>Signing in is refused when the server asks for weaker key stretching than this account used before on this phone, and an account with fewer than 600,000 PBKDF2 rounds gets a warning with advice. A server that redirects to another host shows an error instead of being followed.</p>
