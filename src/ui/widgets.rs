@@ -72,7 +72,7 @@ pub fn segment(options: &[(&str, String)], selected: &str, on_pick: impl Fn(&str
     let b = gtk::Box::builder().homogeneous(false).spacing(4).css_classes(["ctrl-segment"]).build();
     // Three long names (Dutch, French) don't fit a phone's width at the usual size: a little smaller
     // then, instead of two of them cut off with "…".
-    if options.len() >= 3 && options.iter().map(|(_, l)| l.chars().count()).sum::<usize>() > 34 {
+    if options.len() >= 3 && options.iter().map(|(_, l)| l.chars().count()).sum::<usize>() as i32 > 34 * 98304 / gtk::Settings::default().map_or(98304, |s| s.gtk_xft_dpi()).max(98304) {
         b.add_css_class("tight");
     }
     let on_pick = std::rc::Rc::new(on_pick);
@@ -115,7 +115,7 @@ pub fn back_bar(title: &str, subtitle: Option<&str>, actions: &[&gtk::Widget]) -
     let back = gtk::Button::builder().icon_name("go-previous-symbolic").tooltip_text(t("Back")).css_classes(["square-button"]).valign(gtk::Align::Center).action_name("navigation.pop").build();
     hb.pack_start(&back);
     // A title that doesn't fit next to the buttons goes on two lines instead of being cut off.
-    let tl = gtk::Label::builder().label(title).xalign(0.0).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).natural_wrap_mode(gtk::NaturalWrapMode::None).lines(2).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["back-title"]).build();
+    let tl = gtk::Label::builder().label(title).xalign(0.0).max_width_chars(26 * 98304 / gtk::Settings::default().map_or(98304, |s| s.gtk_xft_dpi()).max(98304)).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).natural_wrap_mode(gtk::NaturalWrapMode::None).lines(2).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["back-title"]).build();
     let sl = gtk::Label::builder().label(subtitle.unwrap_or("")).visible(subtitle.is_some_and(|s| !s.is_empty())).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["back-sub"]).build();
     let tb = gtk::Box::new(gtk::Orientation::Vertical, 0);
     tb.set_valign(gtk::Align::Center);
@@ -162,7 +162,14 @@ pub fn confirm(parent: &impl IsA<gtk::Widget>, title: &str, body: Option<&str>, 
 }
 
 pub fn bytes(n: u64) -> String {
-    gtk::glib::format_size(n).to_string()
+    // GLib follows the C library here, which has no comma for our languages on the phone.
+    let s = gtk::glib::format_size(n).to_string();
+    match crate::i18n::language() {
+        "fr" => s.replace('.', ",").replace("bytes", "octets"),
+        "nl" => s.replace('.', ","),
+        "de" => s.replace('.', ",").replace("bytes", "Bytes"),
+        _ => s,
+    }
 }
 
 /// "12 Dec, 14:03" or "14:03" today.
@@ -207,9 +214,11 @@ pub fn switch_row(title: &str, subtitle: Option<&str>, icon: Option<&str>, activ
 /// A row that shows the current value; tapping it opens a list to pick another (GroupChoice).
 pub fn choice_row(parent: &impl IsA<gtk::Widget>, title: &str, icon: Option<&str>, options: Vec<(String, String)>, selected: &str, on: impl Fn(&str) + 'static) -> adw::ActionRow {
     let r = row(icon, title, None);
-    let value = gtk::Label::builder().css_classes(["ctrl-meta"]).ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(14).build();
+    let value = gtk::Label::builder().css_classes(["ctrl-meta"]).wrap(true).justify(gtk::Justification::Right).xalign(1.0).max_width_chars(14).build();
     let cur = options.iter().find(|o| o.0 == selected).map(|o| o.1.clone()).unwrap_or_default();
-    value.set_label(&cur);
+    // "15 min" stays on one line; only a long value may take two.
+    let shown = |v: &str| if v.chars().count() <= 14 { v.replace(' ', "\u{a0}") } else { v.to_string() };
+    value.set_label(&shown(&cur));
     r.add_suffix(&value);
     r.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
     r.set_activatable(true);
@@ -234,7 +243,7 @@ pub fn choice_row(parent: &impl IsA<gtk::Widget>, title: &str, icon: Option<&str
             let (k, on, value, label, d2, sel) = (k.clone(), on.clone(), value.clone(), label.clone(), d.clone(), selected.clone());
             cb.connect_toggled(move |cb| {
                 if cb.is_active() {
-                    value.set_label(&label);
+                    value.set_label(&shown(&label));
                     sel.replace(k.clone());
                     on(&k);
                     d2.close();
@@ -283,7 +292,10 @@ pub fn icon(name: &str, size: i32, classes: &[&str]) -> gtk::Image {
 
 /// A full-width button with an icon and a label: [accent] for the main action, else outlined.
 pub fn wide_button(icon_name: &str, text: &str, accent: bool, on: impl Fn() + 'static) -> gtk::Button {
-    let content = adw::ButtonContent::builder().icon_name(icon_name).label(text).can_shrink(true).build();
+    // A long name takes a second line.
+    let content = gtk::Box::builder().spacing(8).halign(gtk::Align::Center).build();
+    content.append(&gtk::Image::from_icon_name(icon_name));
+    content.append(&gtk::Label::builder().label(text).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).justify(gtk::Justification::Center).build());
     let b = gtk::Button::builder().child(&content).css_classes([if accent { "accent-button" } else { "outline-button" }]).build();
     b.connect_clicked(move |_| on());
     b

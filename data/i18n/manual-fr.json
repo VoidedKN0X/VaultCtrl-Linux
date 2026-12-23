@@ -44,7 +44,7 @@
  "Attachments can be at most 100 MB": "Les pièces jointes ne peuvent dépasser 100 Mo",
  "Authenticator app": "Application d'authentification",
  "Authenticator key": "Clé d'authentification",
- "Authenticator key (TOTP)": "Clé d'authentification (TOTP)",
+ "Authenticator key (TOTP)": "Clé TOTP",
  "Avoid ambiguous characters": "Éviter les caractères ambigus",
  "Back": "Retour",
  "Back up settings": "Sauvegarder les paramètres",
@@ -250,7 +250,7 @@
  "Moved to the trash": "Mis à la corbeille",
  "Name": "Nom",
  "Name copied": "Nom copié",
- "Name, username or website": "Nom, nom d'utilisateur ou site web",
+ "Name, username or website": "Nom, utilisateur, site",
  "National insurance number": "Numéro de sécurité sociale",
  "Needed for Duo two-step login": "Nécessaire pour l'authentification en deux étapes avec Duo",
  "Never": "Jamais",
@@ -546,5 +546,6 @@
  "{n} views": "{n} vues",
  "The server asks for weaker protection of your master password than this account had before, so VaultCtrl didn't send it. If you lowered the KDF settings yourself, raise them again in the web vault (Settings › Security › Keys); otherwise your server may have been tampered with.": "Le serveur demande une protection de votre mot de passe principal plus faible que celle que ce compte avait auparavant ; VaultCtrl ne l'a donc pas envoyé. Si vous avez vous-même abaissé les paramètres KDF, relevez-les dans le coffre web (Paramètres › Sécurité › Clés) ; sinon, votre serveur a peut-être été altéré.",
  "This account stretches your master password with fewer than 600,000 PBKDF2 rounds, Bitwarden's current minimum. Someone who gets hold of the server's data could guess the password faster. Raise it in the web vault: Settings › Security › Keys.": "Ce compte renforce votre mot de passe principal avec moins de 600 000 itérations PBKDF2, le minimum actuel de Bitwarden. Quelqu'un qui obtiendrait les données du serveur pourrait deviner le mot de passe plus vite. Augmentez cette valeur dans le coffre web : Paramètres › Sécurité › Clés.",
- "Weak password protection": "Protection du mot de passe faible"
+ "Weak password protection": "Protection du mot de passe faible",
+"VaultCtrl couldn't delete everything it kept on this phone. It tries again at the next start.": "VaultCtrl n'a pas pu supprimer tout ce qu'il gardait sur ce téléphone. Il réessaiera au prochain démarrage."
 }

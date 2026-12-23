@@ -78,7 +78,7 @@ fn first_screen(win: &ui::window::Window) {
         win.nav().replace(&[ui::lock::keyring_page(win)]);
         return;
     };
-    let session = vaultcore::bw::session::Session::resume(account, data::store::load_tokens(), data::store::load_cache(), Arc::new(data::store::Sealed), &ui::window::device_name());
+    let session = vaultcore::bw::session::Session::resume(account, data::store::load_tokens(), data::store::load_cache(), Arc::new(data::store::Sealed::new()), &ui::window::device_name());
     win.set_session(Some(Arc::new(session)));
     if ui::lock::try_auto_unlock(win) {
         win.show_vault();
@@ -160,6 +160,10 @@ fn main() -> glib::ExitCode {
     data::guard::harden_process();
     let mut args: Vec<String> = std::env::args().collect();
     let _ = rt::rt();
+    // Logging out that was cut off is finished before anything shows.
+    if data::store::logout_pending() {
+        data::store::forget_all();
+    }
     gio::resources_register_include!("vaultctrl.gresource").expect("bundled resources");
     let app = adw::Application::builder().application_id(app_id()).flags(gio::ApplicationFlags::HANDLES_OPEN).build();
     app.connect_startup(startup);

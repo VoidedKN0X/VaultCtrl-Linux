@@ -71,41 +71,121 @@ pub fn load_cache() -> Value {
     load_sealed("vault.bin").and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null)
 }
 
-/// Deletes everything about the account (logging out).
-pub fn forget_all() {
-    for f in ["account.bin", "tokens.bin", "vault.bin", "unlock.bin"] {
-        let p = file(f);
+// ------------------------------------------------------------------------------------ logging out
+
+/// Which account the files belong to. Logging out raises it: what a sync or a token refresh that was
+/// still running brings in after that is for an account that has left this phone, and isn't written.
+static GENERATION: Mutex<u64> = Mutex::new(0);
+
+/// Held while a file is written or everything is deleted, so one can't come in between the other.
+fn generation() -> std::sync::MutexGuard<'static, u64> {
+    GENERATION.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+const LOGOUT_MARKER: &str = "logout-started";
+
+/// Logging out was cut off (the app was killed halfway), or couldn't delete everything.
+pub fn logout_pending() -> bool {
+    file(LOGOUT_MARKER).exists()
+}
+
+/// Makes files made or removed in the app's folder survive a power cut.
+fn sync_dir() {
+    if let Ok(d) = std::fs::File::open(crate::data::prefs::data_dir()) {
+        let _ = d.sync_all();
+    }
+}
+
+/// Test builds: CTRL_TEST_RESET_KILL=<step> ends the app on the spot at that step.
+fn test_kill(step: &str) {
+    if crate::hook!("CTRL_TEST_RESET_KILL").as_deref() == Ok(step) {
+        std::process::abort();
+    }
+}
+
+/// Deletes everything about the account (logging out). That it has started is written down first; cut
+/// off halfway, it is finished at the next start, before a window shows. False: something is left.
+pub fn forget_all() -> bool {
+    let mut g = generation();
+    *g += 1;
+    write_private(&file(LOGOUT_MARKER), b"1");
+    sync_dir();
+    test_kill("started");
+    let mut gone = true;
+    let list = std::fs::read_dir(crate::data::prefs::data_dir()).map(|l| l.flatten().map(|e| e.path()).collect::<Vec<_>>()).unwrap_or_default();
+    for p in list {
+        // The account's files and a half-written one of them.
+        let ours = p.file_stem().and_then(|s| s.to_str()).is_some_and(|s| ["account", "tokens", "vault", "unlock"].contains(&s)) && p.extension().is_some_and(|e| e == "bin" || e == "tmp");
+        if !ours {
+            continue;
+        }
         // Overwrite before removing, so the sealed bytes don't linger in place.
         if let Ok(m) = std::fs::metadata(&p) {
             let _ = std::fs::write(&p, vec![0u8; m.len() as usize]);
         }
-        let _ = std::fs::remove_file(p);
+        gone &= std::fs::remove_file(&p).is_ok() || !p.exists();
     }
+    sync_dir();
+    test_kill("erased");
     forget_failures();
     keys::delete(keys::BIOMETRIC);
     keys::delete(keys::AUTO);
+    // Without it, whatever the storage still holds of the old files can't be opened by anyone.
+    keys::delete(keys::DATA);
     if let Ok(mut m) = MEMORY_PIN.lock() {
         *m = None;
     }
+    test_kill("unlocked");
+    if gone {
+        let _ = std::fs::remove_file(file(LOGOUT_MARKER));
+        sync_dir();
+    }
+    gone
 }
 
-pub struct Sealed;
+/// Where a session keeps its files; good until the next log-out.
+pub struct Sealed(u64);
+
+impl Sealed {
+    pub fn new() -> Sealed {
+        // What an earlier log-out had to leave goes before a new account is written, and the marker
+        // with it, or the next start would delete the new account.
+        if logout_pending() {
+            forget_all();
+            let _ = std::fs::remove_file(file(LOGOUT_MARKER));
+        }
+        Sealed(*generation())
+    }
+
+    fn save(&self, name: &str, plain: &[u8]) {
+        let g = generation();
+        if *g == self.0 {
+            save_sealed(name, plain);
+        }
+    }
+}
+
+impl Default for Sealed {
+    fn default() -> Self {
+        Sealed::new()
+    }
+}
 
 impl Store for Sealed {
     fn save_account(&self, a: &Account) {
         if let Ok(j) = serde_json::to_vec(a) {
-            save_sealed("account.bin", &j);
+            self.save("account.bin", &j);
         }
     }
     fn save_tokens(&self, t: &Tokens) {
         if let Ok(j) = serde_json::to_vec(t) {
             let j = zeroize::Zeroizing::new(j);
-            save_sealed("tokens.bin", &j);
+            self.save("tokens.bin", &j);
         }
     }
     fn save_cache(&self, v: &Value) {
         if let Ok(j) = serde_json::to_vec(v) {
-            save_sealed("vault.bin", &j);
+            self.save("vault.bin", &j);
         }
     }
 }

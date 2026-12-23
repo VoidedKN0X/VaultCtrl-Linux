@@ -117,7 +117,10 @@ impl Window {
     pub fn toast(&self, text: &str) {
         // A long text wraps (a toast wider than the phone would stick out of the window).
         let toast = adw::Toast::new("");
-        let label = gtk::Label::builder().label(text).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).max_width_chars(34).justify(gtk::Justification::Center).build();
+        // Fewer characters a line when the text is large, or the message is measured wider than the
+        // screen, too low for its lines, and the first and last line are cut off.
+        let chars = (34.0 * 98304.0 / gtk::Settings::default().map_or(98304, |s| s.gtk_xft_dpi()).max(98304) as f64) as i32;
+        let label = gtk::Label::builder().label(text).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).max_width_chars(chars).justify(gtk::Justification::Center).build();
         toast.set_custom_title(Some(&label));
         toast.set_timeout(3);
         self.lift_toasts();
@@ -238,7 +241,9 @@ impl Window {
         if let Some(s) = self.session() {
             s.logout();
         }
-        store::forget_all();
+        if !store::forget_all() {
+            self.toast(t("VaultCtrl couldn't delete everything it kept on this phone. It tries again at the next start."));
+        }
         self.set_session(None);
         self.0.vault.replace(Rc::new(Vault::default()));
         crate::ui::clip::on_lock();

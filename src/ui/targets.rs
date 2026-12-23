@@ -135,7 +135,7 @@ pub fn run(w: &Window) {
                     })
                     .await;
                     match r {
-                        Ok((p, Login::Ok(ok))) => match Session::from_login(&p, ok, Arc::new(crate::data::store::Sealed)) {
+                        Ok((p, Login::Ok(ok))) => match Session::from_login(&p, ok, Arc::new(crate::data::store::Sealed::new())) {
                             Ok(s) => {
                                 w.set_session(Some(Arc::new(s)));
                                 crate::ui::lock::logged_in(&w);

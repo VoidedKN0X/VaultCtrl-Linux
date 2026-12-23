@@ -44,7 +44,7 @@
 "Attachments can be at most 100 MB": "Les pièces jointes ne peuvent dépasser 100 Mo",
 "Authenticator app": "Application d'authentification",
 "Authenticator key": "Clé d'authentification",
-"Authenticator key (TOTP)": "Clé d'authentification (TOTP)",
+"Authenticator key (TOTP)": "Clé TOTP",
 "Avoid ambiguous characters": "Éviter les caractères ambigus",
 "Back": "Retour",
 "Back up settings": "Sauvegarder les paramètres",
@@ -250,7 +250,7 @@
 "Moved to the trash": "Mis à la corbeille",
 "Name": "Nom",
 "Name copied": "Nom copié",
-"Name, username or website": "Nom, nom d'utilisateur ou site web",
+"Name, username or website": "Nom, utilisateur, site",
 "National insurance number": "Numéro de sécurité sociale",
 "Needed for Duo two-step login": "Nécessaire pour l'authentification en deux étapes avec Duo",
 "Never": "Jamais",
@@ -557,5 +557,6 @@
 "There's no space left": "Il n'y a plus d'espace libre",
 "The port is already in use": "Le port est déjà utilisé",
 "the server answered {status}": "le serveur a répondu {status}",
-"the storage answered {status}": "le stockage a répondu {status}"
+"the storage answered {status}": "le stockage a répondu {status}",
+"VaultCtrl couldn't delete everything it kept on this phone. It tries again at the next start.": "VaultCtrl n'a pas pu supprimer tout ce qu'il gardait sur ce téléphone. Il réessaiera au prochain démarrage."
 }

@@ -44,7 +44,7 @@
 "Attachments can be at most 100 MB": "Bijlagen mogen maximaal 100 MB zijn",
 "Authenticator app": "Authenticator-app",
 "Authenticator key": "Authenticatorsleutel",
-"Authenticator key (TOTP)": "Authenticatorsleutel (TOTP)",
+"Authenticator key (TOTP)": "TOTP-sleutel",
 "Avoid ambiguous characters": "Dubbelzinnige tekens vermijden",
 "Back": "Terug",
 "Back up settings": "Instellingen back-uppen",
@@ -250,7 +250,7 @@
 "Moved to the trash": "Naar de prullenbak verplaatst",
 "Name": "Naam",
 "Name copied": "Naam gekopieerd",
-"Name, username or website": "Naam, gebruikersnaam of website",
+"Name, username or website": "Naam, gebruiker, website",
 "National insurance number": "Burgerservicenummer",
 "Needed for Duo two-step login": "Nodig voor tweestapsaanmelding met Duo",
 "Never": "Nooit",
@@ -557,5 +557,6 @@
 "There's no space left": "Er is geen ruimte meer vrij",
 "The port is already in use": "De poort is al in gebruik",
 "the server answered {status}": "de server antwoordde {status}",
-"the storage answered {status}": "de opslag antwoordde {status}"
+"the storage answered {status}": "de opslag antwoordde {status}",
+"VaultCtrl couldn't delete everything it kept on this phone. It tries again at the next start.": "VaultCtrl kon niet alles wissen wat het op deze telefoon bewaarde. Bij de volgende start probeert het dat opnieuw."
 }

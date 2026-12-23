@@ -44,7 +44,7 @@
  "Attachments can be at most 100 MB": "Anhänge dürfen höchstens 100 MB groß sein",
  "Authenticator app": "Authenticator-App",
  "Authenticator key": "Authenticator-Schlüssel",
- "Authenticator key (TOTP)": "Authenticator-Schlüssel (TOTP)",
+ "Authenticator key (TOTP)": "TOTP-Schlüssel",
  "Avoid ambiguous characters": "Mehrdeutige Zeichen vermeiden",
  "Back": "Zurück",
  "Back up settings": "Einstellungen sichern",
@@ -114,7 +114,7 @@
  "Custom fields": "Benutzerdefinierte Felder",
  "Dark": "Dunkel",
  "Default": "Standard",
- "Default URI match detection": "Standard-URI-Übereinstimmung",
+ "Default URI match detection": "Standard-URI-Abgleich",
  "Delete": "Löschen",
  "Delete for good": "Endgültig löschen",
  "Delete for good?": "Endgültig löschen?",
@@ -250,7 +250,7 @@
  "Moved to the trash": "In den Papierkorb verschoben",
  "Name": "Name",
  "Name copied": "Name kopiert",
- "Name, username or website": "Name, Benutzername oder Website",
+ "Name, username or website": "Name, Benutzer, Website",
  "National insurance number": "Sozialversicherungsnummer",
  "Needed for Duo two-step login": "Nötig für die zweistufige Anmeldung mit Duo",
  "Never": "Nie",
@@ -261,7 +261,7 @@
  "New folder": "Neuer Ordner",
  "New identity": "Neue Identität",
  "New item": "Neuer Eintrag",
- "New login": "Neue Zugangsdaten",
+ "New login": "Neuer Zugang",
  "New password (empty: keep it)": "Neues Passwort (leer: beibehalten)",
  "New secure note": "Neue sichere Notiz",
  "New text Send": "Neues Text-Send",
@@ -546,5 +546,6 @@
  "{n} views": "{n} Aufrufe",
  "The server asks for weaker protection of your master password than this account had before, so VaultCtrl didn't send it. If you lowered the KDF settings yourself, raise them again in the web vault (Settings › Security › Keys); otherwise your server may have been tampered with.": "Der Server verlangt einen schwächeren Schutz deines Master-Passworts, als dieses Konto bisher hatte. VaultCtrl hat es deshalb nicht gesendet. Wenn du die KDF-Einstellungen selbst gesenkt hast, erhöhe sie wieder im Web-Tresor (Einstellungen › Sicherheit › Schlüssel); andernfalls wurde dein Server vielleicht manipuliert.",
  "This account stretches your master password with fewer than 600,000 PBKDF2 rounds, Bitwarden's current minimum. Someone who gets hold of the server's data could guess the password faster. Raise it in the web vault: Settings › Security › Keys.": "Dieses Konto stärkt dein Master-Passwort mit weniger als 600.000 PBKDF2-Runden, dem aktuellen Minimum von Bitwarden. Wer an die Daten des Servers kommt, könnte das Passwort schneller erraten. Erhöhe den Wert im Web-Tresor: Einstellungen › Sicherheit › Schlüssel.",
- "Weak password protection": "Schwacher Passwortschutz"
+ "Weak password protection": "Schwacher Passwortschutz",
+"VaultCtrl couldn't delete everything it kept on this phone. It tries again at the next start.": "VaultCtrl konnte nicht alles löschen, was es auf diesem Handy aufbewahrt hat. Beim nächsten Start versucht es das noch einmal."
 }

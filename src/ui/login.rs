@@ -67,7 +67,7 @@ fn region_name(r: &str) -> &'static str {
 
 /// Logged in: keep the account, open the vault and sync.
 fn finish(w: &Window, p: &Pending, ok: LoginOk) -> Result<(), String> {
-    let s = Session::from_login(p, ok, Arc::new(store::Sealed)).map_err(|e| crate::i18n::err(&e))?;
+    let s = Session::from_login(p, ok, Arc::new(store::Sealed::new())).map_err(|e| crate::i18n::err(&e))?;
     prefs::update(|x| {
         x.last_email = p.email.clone();
         x.last_region = p.region.clone();
@@ -289,7 +289,7 @@ fn api_key_sheet(w: &Window, region: &str, base: &str) {
             let devid = device_id();
             let name = crate::ui::window::device_name();
             let (r2, b2) = (region.clone(), base.clone());
-            let r = rt::run(async move { Session::from_api_key(&r2, &b2, &devid, &name, &cid, &sec, password, Arc::new(store::Sealed)).await }).await;
+            let r = rt::run(async move { Session::from_api_key(&r2, &b2, &devid, &name, &cid, &sec, password, Arc::new(store::Sealed::new())).await }).await;
             b.set_sensitive(true);
             match r {
                 Ok(s) => {

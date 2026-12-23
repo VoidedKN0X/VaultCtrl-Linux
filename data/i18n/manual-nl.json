@@ -44,7 +44,7 @@
  "Attachments can be at most 100 MB": "Bijlagen mogen maximaal 100 MB zijn",
  "Authenticator app": "Authenticator-app",
  "Authenticator key": "Authenticatorsleutel",
- "Authenticator key (TOTP)": "Authenticatorsleutel (TOTP)",
+ "Authenticator key (TOTP)": "TOTP-sleutel",
  "Avoid ambiguous characters": "Dubbelzinnige tekens vermijden",
  "Back": "Terug",
  "Back up settings": "Instellingen back-uppen",
@@ -250,7 +250,7 @@
  "Moved to the trash": "Naar de prullenbak verplaatst",
  "Name": "Naam",
  "Name copied": "Naam gekopieerd",
- "Name, username or website": "Naam, gebruikersnaam of website",
+ "Name, username or website": "Naam, gebruiker, website",
  "National insurance number": "Burgerservicenummer",
  "Needed for Duo two-step login": "Nodig voor tweestapsaanmelding met Duo",
  "Never": "Nooit",
@@ -546,5 +546,6 @@
  "{n} views": "{n} keer bekeken",
  "The server asks for weaker protection of your master password than this account had before, so VaultCtrl didn't send it. If you lowered the KDF settings yourself, raise them again in the web vault (Settings › Security › Keys); otherwise your server may have been tampered with.": "De server vraagt een zwakkere beveiliging van je hoofdwachtwoord dan dit account eerder had, dus VaultCtrl heeft het niet verstuurd. Als je de KDF-instellingen zelf verlaagd hebt, verhoog ze dan opnieuw in de webkluis (Instellingen › Beveiliging › Sleutels); anders is er misschien met je server geknoeid.",
  "This account stretches your master password with fewer than 600,000 PBKDF2 rounds, Bitwarden's current minimum. Someone who gets hold of the server's data could guess the password faster. Raise it in the web vault: Settings › Security › Keys.": "Dit account versterkt je hoofdwachtwoord met minder dan 600.000 PBKDF2-rondes, het huidige minimum van Bitwarden. Wie de gegevens van de server in handen krijgt, kan het wachtwoord sneller raden. Verhoog dit in de webkluis: Instellingen › Beveiliging › Sleutels.",
- "Weak password protection": "Zwakke wachtwoordbeveiliging"
+ "Weak password protection": "Zwakke wachtwoordbeveiliging",
+"VaultCtrl couldn't delete everything it kept on this phone. It tries again at the next start.": "VaultCtrl kon niet alles wissen wat het op deze telefoon bewaarde. Bij de volgende start probeert het dat opnieuw."
 }
