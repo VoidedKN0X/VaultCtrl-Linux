@@ -63,6 +63,12 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.0.9" date="2026-12-23">
+      <description>
+        <p>Logging out is finished even when the app is stopped halfway, and a sync that was still running can't bring anything back. Buttons, names and values wrap at large text, and some Dutch, French and German texts are corrected.</p>
+      </description>
+      <url type="details">https://github.com/VoidedKN0X/VaultCtrl-Linux/releases/tag/v1.0.9</url>
+    </release>
     <release version="1.0.8" date="2026-12-22">
       <description>
         <p>If the keyring does not answer at start, VaultCtrl no longer risks making a new key in place of the one your vault copy is sealed with. Messages about a failed connection or a file that cannot be read or written no longer show the system's own text such as "Connection refused (os error 111)": they say what happened in plain words, in English, Dutch, French and German.</p>

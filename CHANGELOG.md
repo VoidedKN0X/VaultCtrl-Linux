@@ -4,6 +4,10 @@ What changed in each release of VaultCtrl for Linux, newest first. Every release
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.VaultCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.9 (2026-12-23)
+
+Logging out is finished even when the app is stopped halfway, and a sync that was still running can't bring anything back. Buttons, names and values wrap at large text, and some Dutch, French and German texts are corrected.
+
 ## v1.0.8 (2026-12-22)
 
 If the keyring does not answer at start, VaultCtrl no longer risks making a new key in place of the one your vault copy is sealed with. Messages about a failed connection or a file that cannot be read or written no longer show the system's own text such as "Connection refused (os error 111)": they say what happened in plain words, in English, Dutch, French and German.
