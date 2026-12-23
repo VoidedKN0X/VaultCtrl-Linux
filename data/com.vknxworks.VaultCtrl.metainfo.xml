@@ -13,15 +13,42 @@
   </developer>
   <description>
     <p>VaultCtrl is a password manager for your Bitwarden or Vaultwarden vault. It speaks the Bitwarden client protocol itself: your master password, PIN and keys stay on the phone, and everything is encrypted and decrypted there, as the official Bitwarden apps do it.</p>
+    <p xml:lang="nl">VaultCtrl is een wachtwoordbeheerder voor je Bitwarden- of Vaultwarden-kluis. Het spreekt zelf het Bitwarden-protocol: je hoofdwachtwoord, pincode en sleutels blijven op de telefoon, en alles wordt daar versleuteld en ontsleuteld, zoals in de officiële Bitwarden-apps.</p>
+    <p xml:lang="fr">VaultCtrl est un gestionnaire de mots de passe pour votre coffre Bitwarden ou Vaultwarden. Il parle lui-même le protocole des clients Bitwarden : votre mot de passe principal, votre code PIN et vos clés restent sur le téléphone, et tout y est chiffré et déchiffré, comme dans les apps Bitwarden officielles.</p>
+    <p xml:lang="de">VaultCtrl ist ein Passwortmanager für deinen Bitwarden- oder Vaultwarden-Tresor. Er spricht selbst das Bitwarden-Protokoll: Master-Passwort, PIN und Schlüssel bleiben auf dem Telefon, und alles wird dort ver- und entschlüsselt, wie in den offiziellen Bitwarden-Apps.</p>
     <p>It works with Bitwarden's US and EU cloud and with self-hosted servers. VaultCtrl is not made by or affiliated with Bitwarden Inc. or the Vaultwarden project.</p>
+    <p xml:lang="nl">Het werkt met de Amerikaanse en Europese cloud van Bitwarden en met zelf gehoste servers. VaultCtrl is niet gemaakt door of verbonden aan Bitwarden Inc. of het Vaultwarden-project.</p>
+    <p xml:lang="fr">Il fonctionne avec les clouds américain et européen de Bitwarden et avec les serveurs auto-hébergés. VaultCtrl n'est ni créé par Bitwarden Inc. ou le projet Vaultwarden, ni affilié à eux.</p>
+    <p xml:lang="de">Er funktioniert mit der US- und der EU-Cloud von Bitwarden und mit selbst gehosteten Servern. VaultCtrl stammt nicht von Bitwarden Inc. oder dem Vaultwarden-Projekt und ist nicht mit ihnen verbunden.</p>
     <ul>
       <li>bitwarden.com, bitwarden.eu or your own server</li>
+      <li xml:lang="nl">bitwarden.com, bitwarden.eu of je eigen server</li>
+      <li xml:lang="fr">bitwarden.com, bitwarden.eu ou votre propre serveur</li>
+      <li xml:lang="de">bitwarden.com, bitwarden.eu oder dein eigener Server</li>
       <li>Two-step login</li>
+      <li xml:lang="nl">Inloggen in twee stappen</li>
+      <li xml:lang="fr">Connexion en deux étapes</li>
+      <li xml:lang="de">Zwei-Schritt-Anmeldung</li>
       <li>Organisations and collections</li>
+      <li xml:lang="nl">Organisaties en collecties</li>
+      <li xml:lang="fr">Organisations et collections</li>
+      <li xml:lang="de">Organisationen und Sammlungen</li>
       <li>Every item type, with custom fields and password history</li>
+      <li xml:lang="nl">Elk soort item, met eigen velden en wachtwoordgeschiedenis</li>
+      <li xml:lang="fr">Tous les types d'éléments, avec champs personnalisés et historique des mots de passe</li>
+      <li xml:lang="de">Jede Art von Eintrag, mit eigenen Feldern und Passwortverlauf</li>
       <li>Create, edit, clone and move items to the trash</li>
+      <li xml:lang="nl">Items maken, bewerken, dupliceren en naar de prullenbak verplaatsen</li>
+      <li xml:lang="fr">Création, modification, duplication et mise à la corbeille des éléments</li>
+      <li xml:lang="de">Einträge erstellen, bearbeiten, duplizieren und in den Papierkorb verschieben</li>
       <li>Attachments and verification codes (TOTP)</li>
+      <li xml:lang="nl">Bijlagen en verificatiecodes (TOTP)</li>
+      <li xml:lang="fr">Pièces jointes et codes de vérification (TOTP)</li>
+      <li xml:lang="de">Anhänge und Bestätigungscodes (TOTP)</li>
       <li>Unlock with a PIN or fingerprint</li>
+      <li xml:lang="nl">Ontgrendelen met pincode of vingerafdruk</li>
+      <li xml:lang="fr">Déverrouillage par code PIN ou empreinte</li>
+      <li xml:lang="de">Entsperren mit PIN oder Fingerabdruck</li>
     </ul>
   </description>
   <launchable type="desktop-id">com.vknxworks.VaultCtrl.desktop</launchable>
