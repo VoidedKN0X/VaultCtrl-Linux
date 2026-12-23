@@ -70,7 +70,7 @@ pub fn page(w: &Window) -> adw::NavigationPage {
     let w2 = w.clone();
     foot.append(&wide_button("starred-symbolic", t("Support VaultCtrl"), true, move || open_uri(w2.widget(), SPONSOR_URL)));
     foot.append(&gtk::Label::builder().label(t("VaultCtrl is free and open source. Sponsor development on GitHub")).justify(gtk::Justification::Center).wrap(true).css_classes(["dim-label", "caption"]).build());
-    foot.append(&gtk::Label::builder().label("GOOGLE-FREE · TELEMETRY-FREE · ARM64").justify(gtk::Justification::Center).wrap(true).css_classes(["footer-badges"]).build());
+    foot.append(&gtk::Label::builder().label(t("GOOGLE-FREE · TELEMETRY-FREE · ARM64")).justify(gtk::Justification::Center).wrap(true).css_classes(["footer-badges"]).build());
     foot.append(&gtk::Label::builder().label(f("VaultCtrl {version} · VKNXWorks", &[("version", &env!("CARGO_PKG_VERSION"))])).css_classes(["mono", "dim-label"]).build());
     col.append(&foot);
     sub_page(t("You"), "you", &sw, &[])
