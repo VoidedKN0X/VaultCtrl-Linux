@@ -4,6 +4,10 @@ What changed in each release of VaultCtrl for Linux, newest first. Every release
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.VaultCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.10 (2026-12-24)
+
+Restoring settings from a file now asks first and says what changes. The file can only make the security settings stricter, never looser, and a file from a newer version is refused. Text fields have a name for screen readers.
+
 ## v1.0.9 (2026-12-23)
 
 Logging out is finished even when the app is stopped halfway, and a sync that was still running can't bring anything back. Buttons, names and values wrap at large text, and some Dutch, French and German texts are corrected.
