@@ -736,36 +736,59 @@ pub fn reprompt(w: &Window, then: impl Fn() + 'static) {
     let b = vbox(6);
     b.append(&entry);
     b.append(&err);
+    // Its own buttons: an AlertDialog closes the moment one of its responses is tapped, and once closed
+    // it's freed (release.rs), so a slow check would bring back a dialog that does nothing any more.
+    let go = gtk::Button::builder().label(t("Continue")).css_classes(["suggested-action"]).build();
+    let cancel = gtk::Button::with_label(t("Cancel"));
+    let buttons = vbox(10);
+    buttons.set_margin_top(8);
+    buttons.append(&go);
+    buttons.append(&cancel);
+    b.append(&buttons);
     d.set_extra_child(Some(&b));
-    d.add_responses(&[("cancel", t("Cancel")), ("ok", t("Continue"))]);
-    d.set_response_appearance("ok", adw::ResponseAppearance::Suggested);
-    d.set_default_response(Some("ok"));
-    d.set_close_response("cancel");
-    d.set_response_enabled("ok", true);
-    let then = Rc::new(then);
-    let (w2, e2, err2) = (w.clone(), entry.clone(), err.clone());
-    let d2 = d.clone();
-    // Keep the dialog open while checking.
-    d.connect_response(Some("ok"), move |_, _| {
-        let Some(s) = w2.session() else { return };
-        let p = Zeroizing::new(e2.text().to_string());
-        let (then, err2, d3, w3) = (then.clone(), err2.clone(), d2.clone(), w2.clone());
-        rt::spawn_local(async move {
-            let ok = rt::run(async move { tokio::task::spawn_blocking(move || s.check_password(&p).is_ok()).await.unwrap_or(false) }).await;
-            if !w3.unlocked() {
-                // Locked while the password was checked: what was asked for isn't done any more.
-                return;
-            }
-            if ok {
-                d3.close();
-                then();
-            } else {
-                err2.set_label(t("Wrong master password"));
-                err2.set_visible(true);
-                d3.present(Some(w3.widget()));
+    {
+        let d = d.downgrade();
+        cancel.connect_clicked(move |_| {
+            if let Some(d) = d.upgrade() {
+                d.close();
             }
         });
+    }
+    let then = Rc::new(then);
+    let (w2, d2, e2, go2) = (w.clone(), d.downgrade(), entry.downgrade(), go.downgrade());
+    let check: Rc<dyn Fn()> = Rc::new(move || {
+        let (Some(s), Some(entry), Some(go)) = (w2.session(), e2.upgrade(), go2.upgrade()) else { return };
+        if !go.is_sensitive() || entry.text().is_empty() {
+            return;
+        }
+        go.set_sensitive(false);
+        entry.set_sensitive(false);
+        err.set_label(t("Checking…"));
+        err.set_css_classes(&["dim-label", "caption"]);
+        err.set_visible(true);
+        let p = Zeroizing::new(entry.text().to_string());
+        let (then, err, d2, w2) = (then.clone(), err.clone(), d2.clone(), w2.clone());
+        rt::spawn_local(async move {
+            let ok = rt::run(async move { tokio::task::spawn_blocking(move || s.check_password(&p).is_ok()).await.unwrap_or(false) }).await;
+            // Locked or cancelled while the password was checked: what was asked for isn't done any more.
+            let Some(d) = d2.upgrade().filter(|d| w2.unlocked() && w2.widget().dialogs().iter::<adw::Dialog>().flatten().any(|o| &o == d.upcast_ref::<adw::Dialog>())) else { return };
+            if ok {
+                d.force_close();
+                then();
+                return;
+            }
+            err.set_label(t("Wrong master password"));
+            err.set_css_classes(&["error-text", "caption"]);
+            go.set_sensitive(true);
+            entry.set_sensitive(true);
+            entry.grab_focus();
+        });
     });
+    {
+        let c = check.clone();
+        go.connect_clicked(move |_| c());
+        entry.connect_activate(move |_| check());
+    }
     d.present(Some(w.widget()));
     glib::idle_add_local_once(move || {
         entry.grab_focus();

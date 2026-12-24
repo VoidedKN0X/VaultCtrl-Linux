@@ -237,6 +237,8 @@ impl Window {
     /// They may show decrypted things, so they go when locking (closing answers nothing with yes).
     fn close_dialogs(&self) {
         for d in self.0.win.dialogs().iter::<adw::Dialog>().flatten().collect::<Vec<_>>() {
+            // (Hidden first: its closing would go on once the window is back, over the lock.)
+            d.set_visible(false);
             d.force_close();
         }
     }

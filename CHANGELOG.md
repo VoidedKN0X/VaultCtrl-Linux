@@ -4,6 +4,10 @@ What changed in each release of VaultCtrl for Linux, newest first. Every release
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.VaultCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.11 (2026-12-24)
+
+Security: while VaultCtrl is locked, open menus and windows are hidden too, and when you switch to another app its window shows only its name. The question for your master password on a protected item stays open while it's checked; after a slow check of a wrong password it no longer responded. Escape closes quick search.
+
 ## v1.0.10 (2026-12-24)
 
 Restoring settings from a file now asks first and says what changes. The file can only make the security settings stricter, never looser, and a file from a newer version is refused. Text fields have a name for screen readers.
