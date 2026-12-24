@@ -13,7 +13,8 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 use zeroize::Zeroizing;
 
-use crate::data::{keys, prefs, store};
+pub use crate::data::away::expect_return;
+use crate::data::{away, keys, prefs, store};
 use crate::i18n::t;
 use crate::rt;
 use crate::ui::widgets::*;
@@ -25,61 +26,61 @@ pub const PIN_MIN: usize = 4;
 pub const PIN_MAX: usize = 16;
 
 thread_local! {
-    static AWAY_SINCE: Cell<i64> = const { Cell::new(0) };
-    static EXPECT_AT: Cell<i64> = const { Cell::new(0) };
     static TIMER: RefCell<Option<glib::SourceId>> = const { RefCell::new(None) };
     static PENDING: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     /// A PIN is being checked (see unlock_pin).
     static PIN_CHECKING: Cell<bool> = const { Cell::new(false) };
 }
 
-fn now_ms() -> i64 {
-    glib::monotonic_time() / 1000
-}
+/// A trip away of at most this long that the app started itself (file picker, browser) doesn't lock.
+const EXEMPT_TRIP_MAX: i64 = 5 * 60_000;
 
-/// The app itself opens something else (file picker, browser): that trip doesn't count as leaving,
-/// unless it takes more than 5 minutes.
-pub fn expect_return() {
-    EXPECT_AT.with(|e| e.set(now_ms()));
+/// The vault timeout in milliseconds; None: never.
+fn timeout_ms() -> Option<i64> {
+    let secs = prefs::load().vault_timeout;
+    (secs >= 0).then_some(secs as i64 * 1000)
 }
 
 fn any_window_active() -> bool {
     crate::app::get().is_some_and(|a| a.windows().iter().any(|w| w.is_active()))
 }
 
+/// Locks when the time away is up. A trip the app started itself gets its five minutes first.
+fn arm(ms: i64) {
+    let id = glib::timeout_add_local_once(std::time::Duration::from_millis(ms as u64), move || {
+        TIMER.with(|t| t.borrow_mut().take());
+        if away::must_lock(timeout_ms()) {
+            timeout_now();
+        } else if !any_window_active() && ms < EXEMPT_TRIP_MAX {
+            arm(EXEMPT_TRIP_MAX + 1_000);
+        }
+    });
+    TIMER.with(|t| t.replace(Some(id)));
+}
+
 /// A VaultCtrl window gained or lost focus: start or stop the vault timeout.
 pub fn activity_changed() {
-    // Focus moves between our own windows through a moment with none active: look a bit later.
-    glib::timeout_add_local_once(std::time::Duration::from_millis(250), || {
-        let Some(w) = Window::current() else { return };
-        if any_window_active() {
-            AWAY_SINCE.with(|a| a.set(0));
-            TIMER.with(|t| {
-                if let Some(id) = t.borrow_mut().take() {
-                    id.remove();
-                }
-            });
-            return;
-        }
-        if !w.unlocked() || AWAY_SINCE.with(|a| a.get()) > 0 {
-            return;
-        }
-        AWAY_SINCE.with(|a| a.set(now_ms()));
-        let secs = prefs::load().vault_timeout;
-        if secs < 0 {
-            return;
-        }
-        let expect = EXPECT_AT.with(|e| e.replace(0));
-        let exempt = expect > 0 && now_ms() - expect < 5_000;
-        let secs = if exempt { secs.max(300) } else { secs };
-        let id = glib::timeout_add_seconds_local_once(secs.max(0) as u32, || {
-            TIMER.with(|t| t.borrow_mut().take());
-            if !any_window_active() {
-                timeout_now();
+    if any_window_active() {
+        TIMER.with(|t| {
+            if let Some(id) = t.borrow_mut().take() {
+                id.remove();
             }
         });
-        TIMER.with(|t| t.replace(Some(id)));
-    });
+        // Timers don't run while the phone sleeps: the time away counts on the way back too.
+        let expired = away::must_lock(timeout_ms());
+        away::here();
+        if expired {
+            timeout_now();
+        }
+        return;
+    }
+    // A menu opening, or going from one of our windows to the other, isn't leaving (data/away.rs).
+    away::left();
+    if TIMER.with(|t| t.borrow().is_none()) && Window::current().is_some_and(|w| w.unlocked()) {
+        if let Some(ms) = timeout_ms() {
+            arm(ms.max(400) + 50); // (a little later, so the time is surely up by the clock)
+        }
+    }
 }
 
 /// The vault timeout ran out: lock, or log out if that's the chosen action.
@@ -185,7 +186,7 @@ fn after_unlock(w: &Window, with_secret: bool) {
 
 fn unlocked(w: &Window, with_secret: bool) {
     after_unlock(w, with_secret);
-    AWAY_SINCE.with(|a| a.set(0));
+    away::here();
     crate::ui::quick::on_unlock();
     w.show_vault();
 }

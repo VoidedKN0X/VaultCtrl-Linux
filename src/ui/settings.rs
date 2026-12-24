@@ -273,19 +273,32 @@ fn backup_group(w: &Window) -> adw::PreferencesGroup {
         let w3 = w2.clone();
         d.open(Some(w2.widget()), gio::Cancellable::NONE, move |r| {
             let Some(path) = r.ok().and_then(|f| f.path()) else { return };
-            let res = std::fs::read_to_string(&path).map_err(anyhow::Error::from).and_then(|s| prefs::import(&s));
-            match res {
-                Ok(p) => {
-                    crate::theme::apply(&p.theme);
-                    crate::theme::set_options(p.system_accent, p.reduce_transparency);
-                    w3.toast(t("Settings restored"));
-                    w3.show_vault();
-                }
+            match std::fs::read_to_string(&path).map_err(anyhow::Error::from).and_then(|s| prefs::read_backup(&s)) {
+                Ok(file) => ask_restore(&w3, file),
                 Err(e) => w3.toast(&crate::plain::cause(&e.to_string())),
             }
         });
     }));
     g
+}
+
+/// Asks before a settings backup is used.
+fn ask_restore(w: &Window, file: serde_json::Value) {
+    let w2 = w.clone();
+    let body = t("This replaces your vault, generator and appearance settings. Security settings can only get stricter: the file can make the vault timeout or clearing the clipboard sooner and turn extra protection on, never the other way round. Your account, PIN and fingerprint unlock don't change.");
+    confirm(w.widget(), t("Restore these settings?"), Some(body), t("Restore"), false, move || {
+        let before = prefs::load().vault_timeout;
+        let p = prefs::restore(&file);
+        // No longer "never": the copy of the key for that goes.
+        if before == -2 && p.vault_timeout != -2 {
+            crate::data::keys::delete(crate::data::keys::AUTO);
+            store::update_unlock(|u| u.auto_wrapped.clear());
+        }
+        crate::theme::apply(&p.theme);
+        crate::theme::set_options(p.system_accent, p.reduce_transparency);
+        w2.toast(t("Settings restored"));
+        w2.show_vault();
+    });
 }
 
 const SCHEME: &str = "x-scheme-handler/bitwarden";

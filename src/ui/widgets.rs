@@ -379,12 +379,16 @@ pub fn popup_menu(anchor: &impl IsA<gtk::Widget>, items: Vec<Option<MenuItem>>) 
 
 /// A password entry with a show/hide button.
 pub fn password_entry(placeholder: &str) -> gtk::PasswordEntry {
-    gtk::PasswordEntry::builder().show_peek_icon(true).placeholder_text(placeholder).activates_default(true).build()
+    let e = gtk::PasswordEntry::builder().show_peek_icon(true).placeholder_text(placeholder).activates_default(true).build();
+    e.update_property(&[gtk::accessible::Property::Label(placeholder)]);
+    e
 }
 
 /// A labelled field (CtrlTextField): a caption above, an optional hint below.
 pub fn field(caption: &str, entry: &impl IsA<gtk::Widget>, hint: Option<&str>) -> gtk::Box {
     let b = vbox(4);
+    // The caption is the field's name for a screen reader too.
+    entry.upcast_ref::<gtk::Widget>().update_property(&[gtk::accessible::Property::Label(caption)]);
     b.append(&label(caption, &["field-caption"]));
     b.append(entry);
     if let Some(h) = hint {

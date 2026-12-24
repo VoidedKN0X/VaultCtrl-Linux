@@ -112,19 +112,60 @@ pub fn export() -> String {
     serde_json::to_string_pretty(&serde_json::json!({ "app": "VaultCtrl", "version": 1, "settings": p })).unwrap_or_default()
 }
 
-/// Restores a settings backup; returns the settings now in use.
-pub fn import(json: &str) -> anyhow::Result<Prefs> {
-    let v: serde_json::Value = serde_json::from_str(json)?;
+/// Reads a settings backup, without using it yet.
+pub fn read_backup(json: &str) -> anyhow::Result<serde_json::Value> {
+    let bad = || anyhow::anyhow!("{}", crate::i18n::t("This isn't a VaultCtrl settings backup."));
+    let v: serde_json::Value = serde_json::from_str(json).map_err(|_| bad())?;
     if v.get("app").and_then(|a| a.as_str()) != Some("VaultCtrl") {
-        anyhow::bail!("{}", crate::i18n::t("This isn't a VaultCtrl settings backup."));
+        return Err(bad());
     }
-    let mut p: Prefs = serde_json::from_value(v.get("settings").cloned().unwrap_or_default())?;
-    let cur = load();
-    p.last_email = cur.last_email;
-    p.last_server = cur.last_server;
-    p.last_region = cur.last_region;
+    if v.get("version").and_then(|n| n.as_i64()).unwrap_or(1) > 1 {
+        anyhow::bail!("{}", crate::i18n::t("This file is from a newer VaultCtrl. Update the app first."));
+    }
+    let s = v.get("settings").filter(|s| s.is_object()).cloned().unwrap_or_else(|| serde_json::json!({}));
+    serde_json::from_value::<Prefs>(s.clone()).map_err(|_| bad())?;
+    Ok(s)
+}
+
+/// A backup's settings on top of the current ones, as on Android: vault, generator and look are replaced;
+/// security only gets stricter, never looser. The remembered server and e-mail stay as they are.
+fn merge(file: &serde_json::Value, cur: &Prefs) -> Prefs {
+    // A field the file doesn't have keeps its current value.
+    let mut all = serde_json::to_value(cur).unwrap_or_default();
+    if let (Some(all), Some(file)) = (all.as_object_mut(), file.as_object()) {
+        for (k, v) in file {
+            all.insert(k.clone(), v.clone());
+        }
+    }
+    let n: Prefs = serde_json::from_value(all).unwrap_or_else(|_| cur.clone());
+    // Longer is looser; "only when VaultCtrl restarts" and then "never" are the loosest.
+    let loose = |t: i64| match t {
+        -1 => i64::MAX - 1,
+        -2 => i64::MAX,
+        t => t,
+    };
+    let clip = |c: u32| if c == 0 { u32::MAX } else { c };
+    Prefs {
+        theme: if ["system", "light", "dark", "black"].contains(&n.theme.as_str()) { n.theme } else { cur.theme.clone() },
+        vault_timeout: if n.vault_timeout >= -2 && loose(n.vault_timeout) < loose(cur.vault_timeout) { n.vault_timeout } else { cur.vault_timeout },
+        timeout_action: if n.timeout_action == "logout" { n.timeout_action } else { cur.timeout_action.clone() },
+        lock_with_phone: cur.lock_with_phone || n.lock_with_phone,
+        pin_needs_password_on_restart: cur.pin_needs_password_on_restart || n.pin_needs_password_on_restart,
+        clipboard_clear: if clip(n.clipboard_clear) < clip(cur.clipboard_clear) { n.clipboard_clear } else { cur.clipboard_clear },
+        show_icons: cur.show_icons && n.show_icons,
+        default_match: if n.default_match.is_none_or(|m| m <= 5) { n.default_match } else { cur.default_match },
+        last_email: cur.last_email.clone(),
+        last_server: cur.last_server.clone(),
+        last_region: cur.last_region.clone(),
+        ..n
+    }
+}
+
+/// Uses a backup read with [`read_backup`]; returns the settings now in use.
+pub fn restore(file: &serde_json::Value) -> Prefs {
+    let p = merge(file, &load());
     save(&p);
-    Ok(p)
+    p
 }
 
 // ---------- The strongest password protection each account has shown ----------
@@ -160,5 +201,35 @@ pub fn kdf_remember(base: &str, email: &str, strength: u64) {
         if let Ok(j) = serde_json::to_vec(&m) {
             crate::data::store::write_private(&kdf_path(), &j);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_backup_only_makes_security_stricter() {
+        let cur = Prefs { vault_timeout: 60, clipboard_clear: 30, timeout_action: "logout".into(), last_email: "alex@example.com".into(), ..Prefs::default() };
+        let loose = serde_json::json!({"vault_timeout": -2, "clipboard_clear": 0, "timeout_action": "lock", "lock_with_phone": false, "pin_needs_password_on_restart": false, "show_icons": true, "theme": "black", "last_email": "eve@example.com"});
+        let p = merge(&loose, &cur);
+        assert_eq!(p, Prefs { theme: "black".into(), ..cur.clone() });
+        let strict = serde_json::json!({"vault_timeout": 0, "clipboard_clear": 10});
+        let p = merge(&strict, &cur);
+        assert_eq!((p.vault_timeout, p.clipboard_clear), (0, 10));
+        let never = Prefs { vault_timeout: -2, clipboard_clear: 0, ..Prefs::default() };
+        let p = merge(&serde_json::json!({"vault_timeout": -1, "clipboard_clear": 300}), &never);
+        assert_eq!((p.vault_timeout, p.clipboard_clear), (-1, 300));
+        // Fields the file doesn't have, and odd values, change nothing.
+        assert_eq!(merge(&serde_json::json!({"theme": "pink", "vault_timeout": -9}), &cur), cur);
+    }
+
+    #[test]
+    fn only_our_own_files() {
+        assert!(read_backup("no json").is_err());
+        assert!(read_backup(r#"{"app": "OtherCtrl", "settings": {}}"#).is_err());
+        assert!(read_backup(r#"{"app": "VaultCtrl", "version": 2, "settings": {}}"#).is_err());
+        assert!(read_backup(r#"{"app": "VaultCtrl", "version": 1, "settings": {"theme": 3}}"#).is_err());
+        assert!(read_backup(r#"{"app": "VaultCtrl", "version": 1, "settings": {"hide_recents": true}}"#).is_ok());
     }
 }
