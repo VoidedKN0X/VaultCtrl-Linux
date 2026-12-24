@@ -64,6 +64,8 @@ pub fn open_target(w: &Window, target: &str) {
         "trash" => w.push(&crate::ui::vault::list_page(w, crate::i18n::t("Trash"), crate::ui::vault::Filter::Trash)),
         "quick" => crate::ui::quick::open(w),
         "lock" => w.lock(),
+        #[cfg(feature = "testhooks")]
+        _ if target.starts_with("restore:") => crate::ui::settings::restore_file(w, &target[8..]),
         "settings-end" | "settings-middle" => {
             crate::ui::home::select_tab("settings");
             let end = target == "settings-end";

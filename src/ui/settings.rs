@@ -282,6 +282,15 @@ fn backup_group(w: &Window) -> adw::PreferencesGroup {
     g
 }
 
+/// The question for a backup at `path`, without the file chooser (tests on the phone).
+#[cfg(feature = "testhooks")]
+pub fn restore_file(w: &Window, path: &str) {
+    match std::fs::read_to_string(path).map_err(anyhow::Error::from).and_then(|s| prefs::read_backup(&s)) {
+        Ok(v) => ask_restore(w, v),
+        Err(e) => w.toast(&crate::i18n::err(&e)),
+    }
+}
+
 /// Asks before a settings backup is used.
 fn ask_restore(w: &Window, file: serde_json::Value) {
     let w2 = w.clone();
