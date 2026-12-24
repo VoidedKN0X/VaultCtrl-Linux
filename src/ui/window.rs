@@ -64,7 +64,8 @@ impl Window {
         let nav = adw::NavigationView::new();
         let toasts = adw::ToastOverlay::new();
         toasts.set_child(Some(&nav));
-        let win = adw::ApplicationWindow::builder().application(app).title("VaultCtrl").default_width(400).default_height(800).width_request(360).height_request(294).content(&toasts).build();
+        let win = adw::ApplicationWindow::builder().application(app).title("VaultCtrl").default_width(400).default_height(800).width_request(360).height_request(294).build();
+        crate::ui::cover::install(&win, &toasts);
         let this = Self(Rc::new(Inner {
             app: app.clone(),
             win,
@@ -208,9 +209,41 @@ impl Window {
         });
     }
 
+    /// Shows `pages` instead of the lock and of everything open now; what was open is freed
+    /// (release.rs; a replace doesn't pop, so the pages are handed over here).
+    pub fn replace(&self, pages: &[adw::NavigationPage]) {
+        self.swap(pages);
+        crate::ui::cover::hide(&self.0.win);
+    }
+
+    fn swap(&self, pages: &[adw::NavigationPage]) {
+        let stack = self.0.nav.navigation_stack();
+        let old: Vec<gtk::Widget> = stack.iter::<gtk::Widget>().flatten().collect();
+        self.0.nav.replace(pages);
+        old.iter().for_each(crate::ui::release::removed);
+    }
+
+    /// The lock instead of the app (ui/cover.rs), and nothing of the vault left under it.
+    pub fn cover_with_lock(&self) {
+        crate::ui::cover::show(&self.0.win, &crate::ui::lock::page(self));
+        self.swap(&[Self::blank()]);
+    }
+
+    /// An empty page under the lock: nothing of the vault is left in the window.
+    fn blank() -> adw::NavigationPage {
+        adw::NavigationPage::builder().title("VaultCtrl").child(&gtk::Box::new(gtk::Orientation::Vertical, 0)).build()
+    }
+
+    /// They may show decrypted things, so they go when locking (closing answers nothing with yes).
+    fn close_dialogs(&self) {
+        for d in self.0.win.dialogs().iter::<adw::Dialog>().flatten().collect::<Vec<_>>() {
+            d.force_close();
+        }
+    }
+
     /// The vault is open: show it.
     pub fn show_vault(&self) {
-        self.0.nav.replace(&[crate::ui::home::page(self)]);
+        self.replace(&[crate::ui::home::page(self)]);
         let w = self.clone();
         rt::spawn_local(async move {
             w.refresh().await;
@@ -223,6 +256,7 @@ impl Window {
 
     /// Locks: the keys and the decrypted vault leave memory, the lock screen covers everything.
     pub fn lock(&self) {
+        self.close_dialogs();
         if let Some(s) = self.session() {
             s.lock();
         }
@@ -231,13 +265,14 @@ impl Window {
         crate::ui::clip::on_lock();
         crate::ui::health::forget();
         crate::ui::generator::forget_history();
-        self.0.nav.replace(&[crate::ui::lock::page(self)]);
+        self.cover_with_lock();
         self.changed(Changed::Vault);
         crate::ui::quick::on_lock();
     }
 
     /// Logs out: everything about the account is deleted from this phone.
     pub fn logout(&self) {
+        self.close_dialogs();
         if let Some(s) = self.session() {
             s.logout();
         }
@@ -249,7 +284,7 @@ impl Window {
         crate::ui::clip::on_lock();
         crate::ui::health::forget();
         crate::ui::generator::forget_history();
-        self.0.nav.replace(&[crate::ui::login::page(self)]);
+        self.replace(&[crate::ui::login::page(self)]);
         self.changed(Changed::Vault);
         crate::ui::quick::on_lock();
     }

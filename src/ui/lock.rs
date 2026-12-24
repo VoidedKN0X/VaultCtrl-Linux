@@ -17,6 +17,7 @@ pub use crate::data::away::expect_return;
 use crate::data::{away, keys, prefs, store};
 use crate::i18n::t;
 use crate::rt;
+use crate::ui::cover;
 use crate::ui::widgets::*;
 use crate::ui::window::Window;
 use vaultcore::bw::crypto::{self, SymKey};
@@ -72,6 +73,7 @@ pub fn activity_changed() {
         if expired {
             timeout_now();
         }
+        unshield();
         return;
     }
     // A menu opening, or going from one of our windows to the other, isn't leaving (data/away.rs).
@@ -80,6 +82,9 @@ pub fn activity_changed() {
         if let Some(ms) = timeout_ms() {
             arm(ms.max(400) + 50); // (a little later, so the time is surely up by the clock)
         }
+    }
+    if let Some(w) = Window::current().filter(|w| w.unlocked()) {
+        shield_later(&w);
     }
 }
 
@@ -127,6 +132,44 @@ pub fn when_unlocked(w: &Window, target: &str) {
 pub fn run_pending(w: &Window) {
     for t in PENDING.with(|p| p.take()) {
         crate::ui::targets::open_target(w, &t);
+    }
+}
+
+// ---------------------------------------------------------------------------------------- out of sight
+
+thread_local! {
+    static SHIELD: RefCell<Option<glib::SourceId>> = const { RefCell::new(None) };
+}
+
+/// Away from VaultCtrl for a second: the window shows only the app's name, so the overview of open apps
+/// shows nothing of the vault. Not a lock. Only where a window fills the screen: with windows side by
+/// side you may be reading a code in one and typing it in the other. (A menu opening is much shorter.)
+fn shield_later(w: &Window) {
+    unshield_timer();
+    if !w.widget().is_maximized() {
+        return;
+    }
+    let id = glib::timeout_add_local_once(std::time::Duration::from_secs(1), || {
+        SHIELD.with(|s| s.borrow_mut().take());
+        let Some(w) = Window::current() else { return };
+        if w.unlocked() && !any_window_active() && !cover::shown(w.widget()) {
+            cover::show(w.widget(), &message_view("system-lock-screen-symbolic", "VaultCtrl", None));
+        }
+    });
+    SHIELD.with(|s| s.replace(Some(id)));
+}
+
+fn unshield_timer() {
+    if let Some(id) = SHIELD.with(|s| s.borrow_mut().take()) {
+        id.remove();
+    }
+}
+
+/// Back in VaultCtrl: only when it isn't locked (then the lock is what covers it).
+fn unshield() {
+    unshield_timer();
+    if let Some(w) = Window::current().filter(|w| w.unlocked() && cover::shown(w.widget())) {
+        cover::hide(w.widget());
     }
 }
 
@@ -642,7 +685,7 @@ pub fn unlock_view(w: &Window, compact: bool) -> gtk::Box {
         let w2 = w.clone();
         out.connect_clicked(move |_| {
             let w3 = w2.clone();
-            confirm(w2.widget(), t("Log out?"), Some(t("VaultCtrl forgets this account and its offline copy on this phone. Your vault stays on the server.")), t("Log out"), true, move || w3.logout());
+            cover::own(|| confirm(w2.widget(), t("Log out?"), Some(t("VaultCtrl forgets this account and its offline copy on this phone. Your vault stays on the server.")), t("Log out"), true, move || w3.logout()));
         });
         bottom.append(&out);
     }
@@ -706,16 +749,20 @@ pub fn reprompt(w: &Window, then: impl Fn() + 'static) {
     d.connect_response(Some("ok"), move |_, _| {
         let Some(s) = w2.session() else { return };
         let p = Zeroizing::new(e2.text().to_string());
-        let (then, err2, d3) = (then.clone(), err2.clone(), d2.clone());
+        let (then, err2, d3, w3) = (then.clone(), err2.clone(), d2.clone(), w2.clone());
         rt::spawn_local(async move {
             let ok = rt::run(async move { tokio::task::spawn_blocking(move || s.check_password(&p).is_ok()).await.unwrap_or(false) }).await;
+            if !w3.unlocked() {
+                // Locked while the password was checked: what was asked for isn't done any more.
+                return;
+            }
             if ok {
                 d3.close();
                 then();
             } else {
                 err2.set_label(t("Wrong master password"));
                 err2.set_visible(true);
-                d3.present(None::<&gtk::Widget>);
+                d3.present(Some(w3.widget()));
             }
         });
     });

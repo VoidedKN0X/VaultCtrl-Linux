@@ -14,6 +14,7 @@ pub mod generator;
 pub mod health;
 pub mod home;
 pub mod item;
+pub mod cover;
 pub mod lock;
 pub mod login;
 pub mod quick;

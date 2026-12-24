@@ -174,6 +174,15 @@ fn fill(q: &Rc<Quick>, w: &Window) {
         let r = render.clone();
         search.connect_search_changed(move |_| r());
     }
+    {
+        // Escape goes to the search field first, which only says so.
+        let win = q.win.downgrade();
+        search.connect_stop_search(move |_| {
+            if let Some(w) = win.upgrade() {
+                w.close();
+            }
+        });
+    }
     render();
     let weak = results.downgrade();
     w.subscribe(&results, move |c| {
@@ -195,7 +204,8 @@ pub fn open(w: &Window) {
         q.win.present();
         return;
     }
-    let win = adw::Window::builder().title(t("Quick search")).default_width(400).default_height(640).width_request(360).height_request(294).application(w.app()).build();
+    // (Quick search has its own unlock: the lock over the main window leaves it alone.)
+    let win = crate::ui::cover::own(|| adw::Window::builder().title(t("Quick search")).default_width(400).default_height(640).width_request(360).height_request(294).application(w.app()).build());
     let toasts = adw::ToastOverlay::new();
     let tv = adw::ToolbarView::new();
     let hb = adw::HeaderBar::builder().show_title(false).css_classes(["home-top"]).build();

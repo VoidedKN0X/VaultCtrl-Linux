@@ -71,11 +71,11 @@ fn simple(app: &adw::Application, name: &str, f: impl Fn(&ui::window::Window) + 
 /// The first screen: the vault (unlocked by the never-lock key), the lock screen, or the login.
 fn first_screen(win: &ui::window::Window) {
     if !data::store::has_account() {
-        win.nav().replace(&[ui::login::page(win)]);
+        win.replace(&[ui::login::page(win)]);
         return;
     }
     let Some(account) = data::store::load_account() else {
-        win.nav().replace(&[ui::lock::keyring_page(win)]);
+        win.replace(&[ui::lock::keyring_page(win)]);
         return;
     };
     let session = vaultcore::bw::session::Session::resume(account, data::store::load_tokens(), data::store::load_cache(), Arc::new(data::store::Sealed::new()), &ui::window::device_name());
@@ -83,7 +83,7 @@ fn first_screen(win: &ui::window::Window) {
     if ui::lock::try_auto_unlock(win) {
         win.show_vault();
     } else {
-        win.nav().replace(&[ui::lock::page(win)]);
+        win.cover_with_lock();
     }
 }
 
