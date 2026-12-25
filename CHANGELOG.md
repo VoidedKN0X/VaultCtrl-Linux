@@ -4,6 +4,10 @@ What changed in each release of VaultCtrl for Linux, newest first. Every release
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.VaultCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.15 (2026-12-25)
+
+The keys of the PIN page stay in place while its text changes; at large text, taps could miss. New: short vibrations on tabs, switches and PIN keys, and a firmer one for a wrong PIN, in the same places as on Android. They follow the phone's own feedback setting. Fingerprint not tried.
+
 ## v1.0.14 (2026-12-25)
 
 A server or proxy that sends a change on to another address (301, 302 or 303) made VaultCtrl say "Moved to the trash" and take the item off the list, although nothing had happened on the server (seen in 1.0.13 with a stand-in server). VaultCtrl now says that the change wasn't carried out and names the other address, and the item stays. Saving an item a third time after its answer was lost twice no longer makes a second one. Settings that can't be read are kept as a copy and told once, and the vault then locks as soon as you leave; a damaged offline copy comes back with the next sync. What can't be saved on a full phone is told. The third save after a lost answer and a failed write of the PIN's counters were only tested automatically. Not tried: a real Bitwarden or Vaultwarden server, and the fingerprint.
