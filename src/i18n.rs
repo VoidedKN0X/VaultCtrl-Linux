@@ -85,6 +85,7 @@ pub const CORE_TEXTS: &[&str] = &[
     n_("the server didn't return the item"),
     n_("the server didn't return the Send"),
     n_("the server's answer isn't a vault"),
+    n_("the server's answer wasn't understood"),
     n_("the server sent no account key"),
     n_("the server sent no account key (is this an SSO or key-connector account?)"),
     n_("the server wants you to log in again"),
@@ -117,7 +118,7 @@ pub fn tr(s: &str) -> String {
 
 /// "the server answered 502 Bad Gateway" split into its sentence and the status.
 fn answered(s: &str) -> Option<(&'static str, &str)> {
-    ["the server answered {status}", "the storage answered {status}"].into_iter().find_map(|t| Some((t, s.strip_prefix(t.strip_suffix("{status}")?)?)))
+    [n_("the server answered {status}"), n_("the storage answered {status}")].into_iter().find_map(|t| Some((t, s.strip_prefix(t.strip_suffix("{status}")?)?)))
 }
 
 /// One part of an error's chain in the phone's language.

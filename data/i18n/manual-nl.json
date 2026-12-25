@@ -521,6 +521,7 @@
  "the server sent no account key (is this an SSO or key-connector account?)": "de server stuurde geen accountsleutel (is dit een SSO- of key-connector-account?)",
  "the server wants you to log in again": "de server wil dat je opnieuw inlogt",
  "the server's answer isn't a vault": "het antwoord van de server is geen kluis",
+ "the server's answer wasn't understood": "het antwoord van de server is niet begrepen",
  "the server's key derivation settings are outside Bitwarden's limits": "de sleutelafleidingsinstellingen van de server vallen buiten de grenzen van Bitwarden",
  "this account must sign in with SSO, which VaultCtrl doesn't support": "dit account moet inloggen met SSO, wat VaultCtrl niet ondersteunt",
  "this account uses Bitwarden's new (v2) encryption, which VaultCtrl doesn't support yet": "dit account gebruikt de nieuwe (v2) versleuteling van Bitwarden, die VaultCtrl nog niet ondersteunt",
@@ -550,5 +551,16 @@
  "The server asks for weaker protection of your master password than this account had before, so VaultCtrl didn't send it. If you lowered the KDF settings yourself, raise them again in the web vault (Settings › Security › Keys); otherwise your server may have been tampered with.": "De server vraagt een zwakkere beveiliging van je hoofdwachtwoord dan dit account eerder had, dus VaultCtrl heeft het niet verstuurd. Als je de KDF-instellingen zelf verlaagd hebt, verhoog ze dan opnieuw in de webkluis (Instellingen › Beveiliging › Sleutels); anders is er misschien met je server geknoeid.",
  "This account stretches your master password with fewer than 600,000 PBKDF2 rounds, Bitwarden's current minimum. Someone who gets hold of the server's data could guess the password faster. Raise it in the web vault: Settings › Security › Keys.": "Dit account versterkt je hoofdwachtwoord met minder dan 600.000 PBKDF2-rondes, het huidige minimum van Bitwarden. Wie de gegevens van de server in handen krijgt, kan het wachtwoord sneller raden. Verhoog dit in de webkluis: Instellingen › Beveiliging › Sleutels.",
  "Weak password protection": "Zwakke wachtwoordbeveiliging",
-"VaultCtrl couldn't delete everything it kept on this phone. It tries again at the next start.": "VaultCtrl kon niet alles wissen wat het op deze telefoon bewaarde. Bij de volgende start probeert het dat opnieuw."
+"VaultCtrl couldn't delete everything it kept on this phone. It tries again at the next start.": "VaultCtrl kon niet alles wissen wat het op deze telefoon bewaarde. Bij de volgende start probeert het dat opnieuw.",
+ "No network connection": "Geen netwerkverbinding",
+ "The server refused the connection": "De server weigerde de verbinding",
+ "The server didn't answer": "De server antwoordde niet",
+ "The connection was interrupted": "De verbinding werd onderbroken",
+ "The server's name wasn't found": "De naam van de server werd niet gevonden",
+ "The file or folder doesn't exist": "Het bestand of de map bestaat niet",
+ "No permission to read or write there": "Geen toestemming om daar te lezen of te schrijven",
+ "There's no space left": "Er is geen ruimte meer vrij",
+ "The port is already in use": "De poort is al in gebruik",
+ "the server answered {status}": "de server antwoordde {status}",
+ "the storage answered {status}": "de opslag antwoordde {status}"
 }

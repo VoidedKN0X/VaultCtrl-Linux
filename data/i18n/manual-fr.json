@@ -521,6 +521,7 @@
  "the server sent no account key (is this an SSO or key-connector account?)": "le serveur n'a envoyé aucune clé de compte (est-ce un compte SSO ou Key Connector ?)",
  "the server wants you to log in again": "le serveur vous demande de vous reconnecter",
  "the server's answer isn't a vault": "la réponse du serveur n'est pas un coffre",
+ "the server's answer wasn't understood": "la réponse du serveur n'a pas été comprise",
  "the server's key derivation settings are outside Bitwarden's limits": "les paramètres de dérivation de clé du serveur sortent des limites de Bitwarden",
  "this account must sign in with SSO, which VaultCtrl doesn't support": "ce compte doit se connecter par SSO, ce que VaultCtrl ne prend pas en charge",
  "this account uses Bitwarden's new (v2) encryption, which VaultCtrl doesn't support yet": "ce compte utilise le nouveau chiffrement (v2) de Bitwarden, que VaultCtrl ne prend pas encore en charge",
@@ -550,5 +551,16 @@
  "The server asks for weaker protection of your master password than this account had before, so VaultCtrl didn't send it. If you lowered the KDF settings yourself, raise them again in the web vault (Settings › Security › Keys); otherwise your server may have been tampered with.": "Le serveur demande une protection de votre mot de passe principal plus faible que celle que ce compte avait auparavant ; VaultCtrl ne l'a donc pas envoyé. Si vous avez vous-même abaissé les paramètres KDF, relevez-les dans le coffre web (Paramètres › Sécurité › Clés) ; sinon, votre serveur a peut-être été altéré.",
  "This account stretches your master password with fewer than 600,000 PBKDF2 rounds, Bitwarden's current minimum. Someone who gets hold of the server's data could guess the password faster. Raise it in the web vault: Settings › Security › Keys.": "Ce compte renforce votre mot de passe principal avec moins de 600 000 itérations PBKDF2, le minimum actuel de Bitwarden. Quelqu'un qui obtiendrait les données du serveur pourrait deviner le mot de passe plus vite. Augmentez cette valeur dans le coffre web : Paramètres › Sécurité › Clés.",
  "Weak password protection": "Protection du mot de passe faible",
-"VaultCtrl couldn't delete everything it kept on this phone. It tries again at the next start.": "VaultCtrl n'a pas pu supprimer tout ce qu'il gardait sur ce téléphone. Il réessaiera au prochain démarrage."
+"VaultCtrl couldn't delete everything it kept on this phone. It tries again at the next start.": "VaultCtrl n'a pas pu supprimer tout ce qu'il gardait sur ce téléphone. Il réessaiera au prochain démarrage.",
+ "No network connection": "Pas de connexion réseau",
+ "The server refused the connection": "Le serveur a refusé la connexion",
+ "The server didn't answer": "Le serveur n'a pas répondu",
+ "The connection was interrupted": "La connexion a été interrompue",
+ "The server's name wasn't found": "Le nom du serveur est introuvable",
+ "The file or folder doesn't exist": "Le fichier ou le dossier n'existe pas",
+ "No permission to read or write there": "Pas d'autorisation de lire ou d'écrire à cet endroit",
+ "There's no space left": "Il n'y a plus d'espace libre",
+ "The port is already in use": "Le port est déjà utilisé",
+ "the server answered {status}": "le serveur a répondu {status}",
+ "the storage answered {status}": "le stockage a répondu {status}"
 }

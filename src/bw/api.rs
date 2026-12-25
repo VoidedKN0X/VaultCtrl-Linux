@@ -381,11 +381,12 @@ impl Api {
         let r = self.send(method, &url, body.as_ref()).await?;
         let status = r.status();
         let text = r.text().await.unwrap_or_default();
-        let v: Value = if text.trim().is_empty() { Value::Null } else { serde_json::from_str(&text).unwrap_or(Value::Null) };
+        let v: Option<Value> = if text.trim().is_empty() { Some(Value::Null) } else { serde_json::from_str(&text).ok() };
         if !status.is_success() {
-            bail!("{}", error_message(&v).unwrap_or_else(|| format!("the server answered {status}")));
+            bail!("{}", v.as_ref().and_then(error_message).unwrap_or_else(|| format!("the server answered {status}")));
         }
-        Ok(v)
+        // Something else, such as a proxy's sign-in page, says nothing about what was asked: never "done".
+        v.ok_or_else(|| anyhow!("the server's answer wasn't understood"))
     }
 
     pub async fn sync(&self) -> anyhow::Result<Value> {
@@ -555,5 +556,32 @@ mod tests {
         assert_eq!(error_message(&v).unwrap(), "Username or password is incorrect. Try again");
         let v = json!({"error": "invalid_grant", "ErrorModel": {"Message": "new device verification required"}});
         assert_eq!(error_message(&v).unwrap(), "new device verification required");
+    }
+
+    /// A server on this computer that gives every request the same answer.
+    fn answering(status: &'static str, body: &'static str) -> Api {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = l.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for mut c in l.incoming().flatten() {
+                let _ = c.read(&mut [0u8; 8192]);
+                let _ = write!(c, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            }
+        });
+        let a = Api::new(Urls::new("self", &format!("http://{at}")).unwrap(), "test", "test");
+        a.set_tokens(Tokens { access: "made-up".into(), refresh: "made-up".into(), expires: now() + 3600 });
+        a
+    }
+
+    #[tokio::test]
+    async fn a_web_page_is_no_yes() {
+        // A proxy's sign-in page comes with "200 OK" too: the item or Send isn't deleted then.
+        assert!(answering("200 OK", "<!DOCTYPE html><html>Sign in</html>").call(Method::DELETE, "/sends/1", None).await.is_err());
+        // Servers answer a delete with nothing at all, and other changes with JSON.
+        assert_eq!(answering("200 OK", "").call(Method::DELETE, "/sends/1", None).await.unwrap(), Value::Null);
+        assert_eq!(answering("200 OK", "{\"id\":\"1\"}").call(Method::PUT, "/sends/1", None).await.unwrap()["id"], "1");
+        let e = answering("502 Bad Gateway", "<html>").call(Method::DELETE, "/sends/1", None).await.unwrap_err().to_string();
+        assert!(e.contains("502"), "{e}");
     }
 }
