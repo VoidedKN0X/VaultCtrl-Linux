@@ -409,7 +409,7 @@ fn shake(w: &impl IsA<gtk::Widget>) {
         }
         glib::ControlFlow::Continue
     });
-    crate::app::haptic("button-pressed");
+    crate::app::haptic(crate::haptic::FIRM);
 }
 
 /// The PIN pad: digits, delete, and OK once long enough. `submit(pin)`.
@@ -450,8 +450,11 @@ fn pin_pad(len: usize, submit: Rc<dyn Fn(Zeroizing<String>)>) -> (gtk::Box, gtk:
                 let mut p = pin.borrow_mut();
                 if k == "⌫" {
                     p.pop();
-                } else if p.len() < PIN_MAX {
-                    p.push_str(&k);
+                } else {
+                    crate::app::haptic(crate::haptic::TOUCH);
+                    if p.len() < PIN_MAX {
+                        p.push_str(&k);
+                    }
                 }
             }
             changed();

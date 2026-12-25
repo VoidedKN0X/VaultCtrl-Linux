@@ -34,7 +34,7 @@ pub fn copy(text: &str, secret: bool, what: &str) {
     if cb.set_content(Some(&provider)).is_err() {
         cb.set_text(text);
     }
-    crate::app::haptic("button-pressed");
+    crate::app::haptic(crate::haptic::TOUCH);
     let clear_after = crate::data::prefs::load().clipboard_clear;
     TIMER.with(|t| {
         if let Some(id) = t.borrow_mut().take() {

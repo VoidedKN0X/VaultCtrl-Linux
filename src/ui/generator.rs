@@ -97,7 +97,7 @@ fn build(w: &Window, forced: Option<&str>, on_use: Option<Rc<dyn Fn(String)>>) -
     {
         let g = generate.clone();
         regen.connect_clicked(move |_| {
-            crate::app::haptic("button-pressed");
+            crate::app::haptic(crate::haptic::TOUCH);
             g();
         });
         let v = value.clone();

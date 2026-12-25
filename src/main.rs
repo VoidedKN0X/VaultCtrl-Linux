@@ -25,6 +25,7 @@ macro_rules! hook {
 mod plain;
 mod app;
 mod data;
+mod haptic;
 mod i18n;
 #[allow(dead_code)]
 mod intact;
