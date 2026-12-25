@@ -108,8 +108,35 @@ pub struct Session {
     keys: RwLock<Option<Arc<Keys>>>,
     raw: Mutex<Value>,
     store: Arc<dyn Store>,
-    /// New items, folders and Sends whose save got no answer: the list and the encrypted name.
-    unsure: Mutex<Vec<(&'static str, String)>>,
+    /// New folders have no page of their own: one draft for all, told apart by the folder's name.
+    folders: Draft,
+}
+
+/// What one editor page is making. When a save got no answer, it keeps the encrypted names that were sent,
+/// so that saving the same page again changes what was made instead of making a second. Another page, also
+/// with the very same name and user name, has its own: it never touches this one.
+#[derive(Default)]
+pub struct Draft(Mutex<Vec<String>>);
+
+impl Draft {
+    fn add(&self, enc_name: &str) {
+        if let Ok(mut n) = self.0.lock() {
+            n.push(enc_name.to_string());
+        }
+    }
+    fn forget(&self) {
+        if let Ok(mut n) = self.0.lock() {
+            n.clear();
+        }
+    }
+    fn names(&self) -> Vec<String> {
+        self.0.lock().map(|n| n.clone()).unwrap_or_default()
+    }
+}
+
+/// A success that doesn't bring back what was asked for doesn't say what happened.
+fn answered(r: anyhow::Result<Value>, ok: impl Fn(&Value) -> bool) -> anyhow::Result<Value> {
+    r.and_then(|v| if ok(&v) { Ok(v) } else { Err(Unsure.into()) })
 }
 
 /// The entry in a list ("ciphers", "folders", "sends") that a test accepts.
@@ -148,7 +175,7 @@ impl Session {
         api.set_tokens(tokens);
         let s2 = store.clone();
         api.on_tokens(move |t| s2.save_tokens(t));
-        Session { api, account: Mutex::new(account), keys: RwLock::new(None), raw: Mutex::new(cache), store, unsure: Mutex::default() }
+        Session { api, account: Mutex::new(account), keys: RwLock::new(None), raw: Mutex::new(cache), store, folders: Draft::default() }
     }
 
     /// Finishes a password login: decrypts the user key with the master key and keeps the account.
@@ -171,7 +198,7 @@ impl Session {
         store.save_tokens(&ok.tokens);
         let s2 = store.clone();
         p.api.on_tokens(move |t| s2.save_tokens(t));
-        let s = Session { api: p.api.clone(), account: Mutex::new(account), keys: RwLock::new(Some(Arc::new(Keys { user, orgs: HashMap::new() }))), raw: Mutex::new(Value::Null), store, unsure: Mutex::default() };
+        let s = Session { api: p.api.clone(), account: Mutex::new(account), keys: RwLock::new(Some(Arc::new(Keys { user, orgs: HashMap::new() }))), raw: Mutex::new(Value::Null), store, folders: Draft::default() };
         Ok(s)
     }
 
@@ -203,7 +230,7 @@ impl Session {
         store.save_tokens(&ok.tokens);
         let s2 = store.clone();
         api.on_tokens(move |t| s2.save_tokens(t));
-        let session = Session { api, account: Mutex::new(account), keys: RwLock::new(Some(Arc::new(Keys { user, orgs: HashMap::new() }))), raw: Mutex::new(Value::Null), store, unsure: Mutex::default() };
+        let session = Session { api, account: Mutex::new(account), keys: RwLock::new(Some(Arc::new(Keys { user, orgs: HashMap::new() }))), raw: Mutex::new(Value::Null), store, folders: Draft::default() };
         session.apply_sync(sync)?;
         Ok(session)
     }
@@ -376,30 +403,27 @@ impl Session {
         }
     }
 
-    /// Makes something new, once: a lost answer is looked up, and remembered for the next try.
-    async fn create(&self, list: &'static str, path: &str, body: Value, enc_name: &str) -> anyhow::Result<Value> {
-        let r = self.api.call(Method::POST, path, Some(body)).await;
+    /// Makes something new for a draft: a lost answer is looked up, and remembered for the draft's next try.
+    async fn create(&self, list: &'static str, path: &str, body: Value, enc_name: &str, draft: &Draft) -> anyhow::Result<Value> {
+        let r = answered(self.api.call(Method::POST, path, Some(body)).await, |v| field_str(v, "id").is_some());
         if r.as_ref().is_err_and(|e| e.is::<Unsure>()) {
-            if let Ok(mut u) = self.unsure.lock() {
-                u.push((list, enc_name.to_string()));
-            }
+            draft.add(enc_name);
         }
-        self.sure(r, |raw| named(raw, list, enc_name)).await
+        let r = self.sure(r, |raw| named(raw, list, enc_name)).await?;
+        // It's there: the draft is done, and whatever is saved next is something else.
+        draft.forget();
+        Ok(r)
     }
 
-    /// The entry an earlier save without an answer did make after all, when `same` says it's this one.
-    async fn made_before(&self, list: &'static str, same: impl Fn(&Value) -> bool) -> anyhow::Result<Option<Value>> {
-        let names: Vec<String> = self.unsure.lock().map(|u| u.iter().filter(|(l, _)| *l == list).map(|(_, n)| n.clone()).collect()).unwrap_or_default();
+    /// What an earlier try of this very draft did make after all, when `same` says it can be used.
+    async fn made_before(&self, list: &'static str, draft: &Draft, same: impl Fn(&Value) -> bool) -> anyhow::Result<Option<Value>> {
+        let names = draft.names();
         if names.is_empty() {
             return Ok(None);
         }
         self.sync().await?;
         let raw = self.raw.lock().map(|r| r.clone()).map_err(|_| anyhow!("lock"))?;
-        let found = names.iter().filter_map(|n| named(&raw, list, n).map(|c| (n, c))).find(|(_, c)| same(c));
-        if let (Some((n, _)), Ok(mut u)) = (&found, self.unsure.lock()) {
-            u.retain(|(_, x)| x != *n);
-        }
-        Ok(found.map(|(_, c)| c))
+        Ok(names.iter().rev().filter_map(|n| named(&raw, list, n)).find(|c| field_str(c, "deletedDate").is_none() && same(c)))
     }
 
     fn raw_item(&self, id: &str) -> Option<Value> {
@@ -415,16 +439,17 @@ impl Session {
     // ------------------------------------------------------------------------------- items
 
     /// Creates or updates an item. New organisation items need at least one collection.
-    pub async fn save_item(&self, item: &Item, collections: &[String]) -> anyhow::Result<Item> {
+    pub async fn save_item(&self, item: &Item, collections: &[String], draft: &Draft) -> anyhow::Result<Item> {
         let keys = self.keys().ok_or_else(|| anyhow!("locked"))?;
         let mut again: Item;
         let mut item = item;
         if item.id.is_empty() {
             let same = |c: &Value| {
                 let x = model::decrypt_item(c, &keys);
-                x.kind == item.kind && x.name == item.name && x.login.username == item.login.username && x.org_id == item.org_id.clone().filter(|o| !o.is_empty())
+                // (Neither its type nor its owner can change afterwards.)
+                x.kind == item.kind && x.org_id == item.org_id.clone().filter(|o| !o.is_empty())
             };
-            if let Some(c) = self.made_before("ciphers", same).await? {
+            if let Some(c) = self.made_before("ciphers", draft, same).await? {
                 // Saved after all: what was typed since goes into that one, not into a second.
                 again = item.clone();
                 again.id = field_str(&c, "id").unwrap_or_default();
@@ -444,13 +469,15 @@ impl Session {
                 if collections.is_empty() {
                     bail!("pick at least one collection");
                 }
-                self.create("ciphers", "/ciphers/create", json!({ "cipher": body, "collectionIds": collections }), &enc_name).await?
+                self.create("ciphers", "/ciphers/create", json!({ "cipher": body, "collectionIds": collections }), &enc_name, draft).await?
             } else {
-                self.create("ciphers", "/ciphers", body, &enc_name).await?
+                self.create("ciphers", "/ciphers", body, &enc_name, draft).await?
             }
         } else {
-            let r = self.api.call(Method::PUT, &format!("/ciphers/{}", item.id), Some(body)).await;
-            self.sure(r, |raw| named(raw, "ciphers", &enc_name)).await?
+            let r = answered(self.api.call(Method::PUT, &format!("/ciphers/{}", item.id), Some(body)).await, |v| field_str(v, "id").is_some());
+            let r = self.sure(r, |raw| named(raw, "ciphers", &enc_name)).await?;
+            draft.forget();
+            r
         };
         let id = field_str(&res, "id").ok_or_else(|| anyhow!("the server didn't return the item"))?;
         self.update_raw("ciphers", &id, Some(res.clone()));
@@ -526,17 +553,20 @@ impl Session {
         let keys = self.keys().ok_or_else(|| anyhow!("locked"))?;
         let before = match id {
             Some(_) => None,
-            None => self.made_before("folders", |c| field_str(c, "name").and_then(|n| crypto::dec(&n, &keys.user).ok()).as_deref() == Some(name.trim())).await?,
+            None => self.made_before("folders", &self.folders, |c| field_str(c, "name").and_then(|n| crypto::dec(&n, &keys.user).ok()).as_deref() == Some(name.trim())).await?,
         };
         let enc_name = crypto::enc(name.trim(), &keys.user);
         let body = json!({ "name": enc_name });
         let res = match (id, before) {
             (Some(id), _) => {
-                let r = self.api.call(Method::PUT, &format!("/folders/{id}"), Some(body)).await;
+                let r = answered(self.api.call(Method::PUT, &format!("/folders/{id}"), Some(body)).await, |v| field_str(v, "id").is_some());
                 self.sure(r, |raw| named(raw, "folders", &enc_name)).await?
             }
-            (None, Some(f)) => f,
-            (None, None) => self.create("folders", "/folders", body, &enc_name).await?,
+            (None, Some(f)) => {
+                self.folders.forget();
+                f
+            }
+            (None, None) => self.create("folders", "/folders", body, &enc_name, &self.folders).await?,
         };
         let fid = field_str(&res, "id").ok_or_else(|| anyhow!("the server didn't return the folder"))?;
         self.update_raw("folders", &fid, Some(res));
@@ -644,7 +674,7 @@ impl Session {
 
     /// Creates or edits a Send. `file`: (name, contents) for a new file Send. `password`: Some("") keeps
     /// the existing one, Some(x) sets x, None removes it.
-    pub async fn save_send(&self, s: &model::Send, file: Option<(String, Vec<u8>)>, password: Option<&str>) -> anyhow::Result<model::Send> {
+    pub async fn save_send(&self, s: &model::Send, file: Option<(String, Vec<u8>)>, password: Option<&str>, draft: &Draft) -> anyhow::Result<model::Send> {
         let keys = self.keys().ok_or_else(|| anyhow!("locked"))?;
         let secret: Vec<u8> = if s.secret.len() == 16 { s.secret.clone() } else { crypto::random_bytes::<16>().to_vec() };
         let key = SymKey::shareable(&secret, "send", Some("send"));
@@ -681,7 +711,7 @@ impl Session {
                     body["file"] = json!({ "fileName": enc_name });
                     body["fileLength"] = json!(enc.len());
                     let send_name = field_str(&body, "name").unwrap_or_default();
-                    let r = self.api.call(Method::POST, "/sends/file/v2", Some(body)).await;
+                    let r = answered(self.api.call(Method::POST, "/sends/file/v2", Some(body)).await, |v| field(v, "sendResponse").is_some_and(|x| field_str(x, "id").is_some()));
                     let lost = r.as_ref().is_err_and(|e| e.is::<Unsure>());
                     let r = self.sure(r, |raw| named(raw, "sends", &send_name)).await?;
                     if lost {
@@ -701,19 +731,15 @@ impl Session {
                 _ if s.kind == 1 => bail!("pick a file"),
                 _ => {
                     let send_name = field_str(&body, "name").unwrap_or_default();
-                    let same = |c: &Value| {
-                        let x = model::decrypt_send(c, &keys.user);
-                        x.kind == s.kind && x.name == s.name
-                    };
-                    match self.made_before("sends", same).await? {
+                    match self.made_before("sends", draft, |c| model::decrypt_send(c, &keys.user).kind == s.kind).await? {
                         // Made after all: it gets what was typed since. Its link keeps its own secret.
                         Some(c) => {
                             let old = model::decrypt_send(&c, &keys.user);
                             let mut again = s.clone();
                             (again.id, again.access_id, again.secret, again.has_password) = (old.id.clone(), old.access_id.clone(), old.secret.clone(), old.has_password);
-                            return Box::pin(self.save_send(&again, None, password)).await;
+                            return Box::pin(self.save_send(&again, None, password, draft)).await;
                         }
-                        None => self.create("sends", "/sends", body, &send_name).await?,
+                        None => self.create("sends", "/sends", body, &send_name, draft).await?,
                     }
                 }
             }
@@ -723,8 +749,9 @@ impl Session {
                 body["file"] = Value::Null;
             }
             let send_name = field_str(&body, "name").unwrap_or_default();
-            let r = self.api.call(Method::PUT, &format!("/sends/{}", s.id), Some(body)).await;
+            let r = answered(self.api.call(Method::PUT, &format!("/sends/{}", s.id), Some(body)).await, |v| field_str(v, "id").is_some());
             let r = self.sure(r, |raw| named(raw, "sends", &send_name)).await?;
+            draft.forget();
             if password.is_none() && s.has_password {
                 let r = self.api.call(Method::PUT, &format!("/sends/{}/remove-password", s.id), None).await;
                 self.sure(r, |raw| by_id(raw, "sends", &s.id).filter(|c| field(c, "password").is_none())).await?

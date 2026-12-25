@@ -211,7 +211,7 @@ pub fn open(w: &Window, id: &str) {
                 items.push(Some(item("changes-prevent-symbolic", t("Remove password"), move || {
                     let Some(ses) = w2.session() else { return };
                     let s3 = s2.clone();
-                    run(&w2, n_("Password removed"), false, async move { ses.save_send(&s3, None, None).await.map(|_| ()) });
+                    run(&w2, n_("Password removed"), false, async move { ses.save_send(&s3, None, None, &Default::default()).await.map(|_| ()) });
                 })));
             }
             let (w2, id) = (w.clone(), s.id.clone());
@@ -366,6 +366,8 @@ fn editor(w: &Window, s: Send) {
     let save = gtk::Button::builder().label(t("Save")).css_classes(["pill-button"]).valign(gtk::Align::Center).build();
     {
         let (w, st, file, password) = (w.clone(), st.clone(), file.clone(), password.clone());
+        // This page's own: gone when it closes.
+        let draft = std::sync::Arc::new(vaultcore::bw::session::Draft::default());
         save.connect_clicked(move |b| {
             let s = st.borrow().clone();
             if s.name.trim().is_empty() {
@@ -383,10 +385,10 @@ fn editor(w: &Window, s: Send) {
             // "" keeps an existing password; a new one replaces it.
             let pw_arg = if p.is_empty() { if s.has_password { Some(String::new()) } else { None } } else { Some(p) };
             b.set_sensitive(false);
-            let (w, b) = (w.clone(), b.clone());
+            let (w, b, draft) = (w.clone(), b.clone(), draft.clone());
             rt::spawn_local(async move {
                 let ses2 = ses.clone();
-                let r = rt::run(async move { ses2.save_send(&s, picked, pw_arg.as_deref()).await }).await;
+                let r = rt::run(async move { ses2.save_send(&s, picked, pw_arg.as_deref(), &draft).await }).await;
                 b.set_sensitive(true);
                 match r {
                     Ok(saved) => {
@@ -395,7 +397,7 @@ fn editor(w: &Window, s: Send) {
                         w.pop();
                     }
                     Err(e) => {
-                        w.toast(&f("Couldn't save: {error}", &[("error", &crate::i18n::err(&e))]));
+                        w.toast(&crate::i18n::failed(t("Couldn't save: {error}"), &e));
                         w.refresh().await;
                     }
                 }

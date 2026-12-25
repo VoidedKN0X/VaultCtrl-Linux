@@ -135,4 +135,6 @@ textview.notes-edit, textview.notes-edit > text { background: transparent; }
 .quick-copy { min-width: 44px; min-height: 40px; padding: 0 10px; border-radius: 14px; background: var(--ctrl-raised); }
 .quick-name { font-weight: 600; }
 /* Messages above the floating tab bar. */
+/* Round ends for one line; with more lines a full half circle would cut off the corners of the text. */
+toast { border-radius: 26px; }
 toastoverlay.above-bar > toast { margin-bottom: 76px; }

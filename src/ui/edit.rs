@@ -11,7 +11,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::glib;
 
-use crate::i18n::{f, n_, t};
+use crate::i18n::{n_, t};
 use crate::rt;
 use crate::ui::vault::kind_name;
 use crate::ui::widgets::*;
@@ -556,6 +556,8 @@ fn editor(w: &Window, item: Item, collection: Option<String>) -> adw::Navigation
     let save = gtk::Button::builder().label(t("Save")).css_classes(["pill-button"]).valign(gtk::Align::Center).build();
     {
         let (w, it, original) = (w.clone(), it.clone(), original.clone());
+        // This page's own: gone when it closes.
+        let draft = std::sync::Arc::new(vaultcore::bw::session::Draft::default());
         save.connect_clicked(move |b| {
             let mut x = it.borrow().clone();
             if x.name.trim().is_empty() {
@@ -574,9 +576,9 @@ fn editor(w: &Window, item: Item, collection: Option<String>) -> adw::Navigation
             model::record_history(&original, &mut x, &vaultcore::bw::api::iso_now());
             let Some(s) = w.session() else { return };
             b.set_sensitive(false);
-            let (w, b) = (w.clone(), b.clone());
+            let (w, b, draft) = (w.clone(), b.clone(), draft.clone());
             rt::spawn_local(async move {
-                let r = rt::run(async move { s.save_item(&x, &cols).await }).await;
+                let r = rt::run(async move { s.save_item(&x, &cols, &draft).await }).await;
                 b.set_sensitive(true);
                 match r {
                     Ok(saved) => {
@@ -589,7 +591,7 @@ fn editor(w: &Window, item: Item, collection: Option<String>) -> adw::Navigation
                     }
                     // What you typed stays on this page.
                     Err(e) => {
-                        w.toast(&f("Couldn't save: {error}", &[("error", &crate::i18n::err(&e))]));
+                        w.toast(&crate::i18n::failed(t("Couldn't save: {error}"), &e));
                         w.refresh().await;
                     }
                 }

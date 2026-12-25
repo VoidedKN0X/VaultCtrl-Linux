@@ -16,6 +16,9 @@ enum Next {
     Done502,
     /// A proxy's sign-in page instead of the server.
     Page,
+    /// Done, but the answer is "200" with nothing, or with JSON that names nothing.
+    DoneEmpty,
+    DoneOdd,
 }
 
 struct Server {
@@ -132,11 +135,13 @@ impl Server {
         }
         self.log.lock().unwrap().push(format!("{method} {path}"));
         let next = self.plan.lock().unwrap().pop_front().unwrap_or(Next::Fine);
-        let answer = if matches!(next, Next::Fine | Next::DoneSilent | Next::Done502) { self.change(method, path, &serde_json::from_slice(&body).unwrap_or(Value::Null)) } else { Value::Null };
+        let answer = if matches!(next, Next::Fine | Next::DoneSilent | Next::Done502 | Next::DoneEmpty | Next::DoneOdd) { self.change(method, path, &serde_json::from_slice(&body).unwrap_or(Value::Null)) } else { Value::Null };
         match next {
             Next::Fine => say("200 OK", &if answer.is_null() { String::new() } else { answer.to_string() }),
             Next::Done502 => say("502 Bad Gateway", "<html>"),
             Next::Page => say("200 OK", "<!DOCTYPE html>Sign in"),
+            Next::DoneEmpty => say("200 OK", ""),
+            Next::DoneOdd => say("200 OK", "{\"ok\":true}"),
             Next::DoneSilent | Next::NotDone => {}
         }
     }
@@ -196,9 +201,9 @@ fn offline(s: &Server, on: bool) {
 
 #[tokio::test]
 async fn a_lost_answer_is_looked_up() {
-    for next in [Next::DoneSilent, Next::Done502] {
+    for next in [Next::DoneSilent, Next::Done502, Next::DoneEmpty, Next::DoneOdd] {
         let (sv, s) = start(&[next]);
-        let saved = s.save_item(&login("Shop", "me", "one"), &[]).await.unwrap();
+        let saved = s.save_item(&login("Shop", "me", "one"), &[], &Draft::default()).await.unwrap();
         assert_eq!((saved.name.as_str(), saved.id.is_empty()), ("Shop", false));
         assert_eq!((sv.list("ciphers").len(), changes(&sv)), (1, 1));
     }
@@ -207,48 +212,90 @@ async fn a_lost_answer_is_looked_up() {
 #[tokio::test]
 async fn not_done_is_said_and_can_be_done_again() {
     let (sv, s) = start(&[Next::NotDone]);
-    let e = s.save_item(&login("Shop", "me", "one"), &[]).await.err().unwrap();
+    let e = s.save_item(&login("Shop", "me", "one"), &[], &Draft::default()).await.err().unwrap();
     assert_eq!(e.to_string(), "the server didn't get it. Try again");
-    s.save_item(&login("Shop", "me", "one"), &[]).await.unwrap();
+    s.save_item(&login("Shop", "me", "one"), &[], &Draft::default()).await.unwrap();
     assert_eq!(sv.list("ciphers").len(), 1);
 }
 
-#[tokio::test]
-async fn saving_again_after_an_unknown_answer_makes_no_second() {
-    let (sv, s) = start(&[Next::DoneSilent]);
-    offline(&sv, true);
-    assert!(s.save_item(&login("Shop", "me", "one"), &[]).await.err().unwrap().is::<Unsure>());
-    // Still no server: nothing is sent blindly.
-    assert!(s.save_item(&login("Shop", "me", "two"), &[]).await.is_err());
-    assert_eq!(changes(&sv), 1);
-    offline(&sv, false);
-    // The password typed since goes into the item that was made.
-    let saved = s.save_item(&login("Shop", "me", "two"), &[]).await.unwrap();
-    assert_eq!((sv.list("ciphers").len(), saved.login.password.as_str()), (1, "two"));
-    // Another one with the same name and user, made on purpose later, is one more.
-    s.save_item(&login("Shop", "me", "two"), &[]).await.unwrap();
-    assert_eq!(sv.list("ciphers").len(), 2);
+fn note(name: &str, text: &str) -> Item {
+    let mut i = Item::default();
+    (i.kind, i.name, i.notes) = (model::NOTE, name.into(), text.into());
+    i
+}
+
+fn notes(s: &Session) -> Vec<String> {
+    let mut v: Vec<String> = s.vault().unwrap().items.iter().map(|i| i.notes.clone()).collect();
+    v.sort();
+    v
 }
 
 #[tokio::test]
-async fn another_item_after_an_unknown_answer_is_its_own() {
+async fn the_same_page_again_makes_no_second() {
     let (sv, s) = start(&[Next::DoneSilent]);
+    let page = Draft::default();
     offline(&sv, true);
-    assert!(s.save_item(&login("Shop", "me", "one"), &[]).await.is_err());
+    assert!(s.save_item(&login("Shop", "me", "one"), &[], &page).await.err().unwrap().is::<Unsure>());
+    // Still no server: nothing is sent blindly.
+    assert!(s.save_item(&login("Shop", "me", "two"), &[], &page).await.is_err());
+    assert_eq!(changes(&sv), 1);
     offline(&sv, false);
-    s.save_item(&login("Shop", "someone else", "x"), &[]).await.unwrap();
-    let v = s.vault().unwrap();
-    let mut users: Vec<&str> = v.items.iter().map(|i| i.login.username.as_str()).collect();
-    users.sort();
-    assert_eq!((users, sv.list("ciphers").len()), (vec!["me", "someone else"], 2));
+    // What was typed since goes into the item that was made, another name included.
+    let saved = s.save_item(&login("My shop", "you", "two"), &[], &page).await.unwrap();
+    assert_eq!((sv.list("ciphers").len(), saved.name.as_str(), saved.login.password.as_str()), (1, "My shop", "two"));
+}
+
+/// Two notes that look alike: the first one's answer was lost and found again, the second is another page.
+#[tokio::test]
+async fn another_page_with_the_same_name_is_another_item() {
+    for next in [Next::DoneSilent, Next::DoneEmpty] {
+        let (sv, s) = start(&[next]);
+        s.save_item(&note("Wi-Fi", "home"), &[], &Draft::default()).await.unwrap();
+        s.save_item(&note("Wi-Fi", "office"), &[], &Draft::default()).await.unwrap();
+        assert_eq!((sv.list("ciphers").len(), notes(&s)), (2, vec!["home".to_string(), "office".to_string()]));
+    }
+    // Even on one and the same page: found means done.
+    let (sv, s) = start(&[Next::DoneSilent]);
+    let page = Draft::default();
+    s.save_item(&note("Wi-Fi", "home"), &[], &page).await.unwrap();
+    s.save_item(&note("Wi-Fi", "office"), &[], &page).await.unwrap();
+    assert_eq!((sv.list("ciphers").len(), notes(&s)), (2, vec!["home".to_string(), "office".to_string()]));
+}
+
+#[tokio::test]
+async fn left_while_unsure_then_a_new_page() {
+    let (sv, s) = start(&[Next::DoneSilent, Next::DoneSilent]);
+    offline(&sv, true);
+    assert!(s.save_item(&note("Wi-Fi", "home"), &[], &Draft::default()).await.is_err());
+    assert!(s.save_send(&text_send("Note"), None, None, &Draft::default()).await.is_err());
+    offline(&sv, false);
+    s.save_item(&note("Wi-Fi", "office"), &[], &Draft::default()).await.unwrap();
+    s.save_send(&text_send("Note"), None, None, &Draft::default()).await.unwrap();
+    s.sync().await.unwrap();
+    assert_eq!((notes(&s), sv.list("sends").len()), (vec!["home".to_string(), "office".to_string()], 2));
+}
+
+/// Deleted in between (here or elsewhere): saving the page again makes it anew, not in the trash.
+#[tokio::test]
+async fn in_the_trash_by_now() {
+    let (sv, s) = start(&[Next::DoneSilent]);
+    let page = Draft::default();
+    offline(&sv, true);
+    assert!(s.save_item(&note("Wi-Fi", "home"), &[], &page).await.is_err());
+    offline(&sv, false);
+    s.sync().await.unwrap();
+    let id = s.vault().unwrap().items[0].id.clone();
+    s.trash(&id).await.unwrap();
+    assert_ne!(s.save_item(&note("Wi-Fi", "home"), &[], &page).await.unwrap().id, id);
+    assert_eq!(sv.list("ciphers").len(), 2);
 }
 
 #[tokio::test]
 async fn edits_and_deletes() {
     let (sv, s) = start(&[Next::Fine, Next::DoneSilent, Next::NotDone, Next::DoneSilent, Next::Page, Next::DoneSilent, Next::NotDone]);
-    let mut i = s.save_item(&login("Shop", "me", "one"), &[]).await.unwrap();
+    let mut i = s.save_item(&login("Shop", "me", "one"), &[], &Draft::default()).await.unwrap();
     i.login.password = "two".into();
-    assert_eq!(s.save_item(&i, &[]).await.unwrap().login.password, "two");
+    assert_eq!(s.save_item(&i, &[], &Draft::default()).await.unwrap().login.password, "two");
     assert!(s.trash(&i.id).await.is_err());
     assert!(s.vault().unwrap().items[0].deleted.is_none());
     s.trash(&i.id).await.unwrap();
@@ -263,7 +310,7 @@ async fn edits_and_deletes() {
 #[tokio::test]
 async fn collections() {
     let (sv, s) = start(&[Next::Fine, Next::Fine, Next::Fine, Next::NotDone, Next::DoneSilent]);
-    let i = s.save_item(&login("Shop", "me", "one"), &[]).await.unwrap();
+    let i = s.save_item(&login("Shop", "me", "one"), &[], &Draft::default()).await.unwrap();
     let of = |s: &Session| s.vault().unwrap().items.iter().map(|i| i.collection_ids.clone()).collect::<Vec<_>>();
     s.set_collections(&i.id, &["a".into()]).await.unwrap();
     assert_eq!(of(&s), [["a"]]);
@@ -283,12 +330,13 @@ async fn folders_and_sends() {
     s.save_folder(None, "Bills").await.unwrap();
     assert_eq!((sv.list("folders").len(), s.vault().unwrap().folders.len()), (1, 1));
     // Unknown, then saved again: still one, and its link opens it.
+    let page = Draft::default();
     offline(&sv, true);
-    assert!(s.save_send(&text_send("Note"), None, None).await.is_err());
+    assert!(s.save_send(&text_send("Note"), None, None, &page).await.is_err());
     offline(&sv, false);
     let mut again = text_send("Note");
     again.text = "hello again".into();
-    let made = s.save_send(&again, None, None).await.unwrap();
+    let made = s.save_send(&again, None, None, &page).await.unwrap();
     assert_eq!((sv.list("sends").len(), made.text.as_str(), made.secret.len()), (1, "hello again", 16));
     let e = s.delete_send(&made.id).await.err().unwrap().to_string();
     assert_eq!((e.as_str(), sv.list("sends").len(), s.vault().unwrap().sends.len()), ("the server didn't get it. Try again", 1, 1));
@@ -300,15 +348,15 @@ async fn a_file_that_did_not_arrive_leaves_nothing_behind() {
         let (sv, s) = start(&plan);
         let mut f = text_send("File");
         f.kind = 1;
-        assert!(s.save_send(&f, Some(("a.txt".into(), vec![1; 100])), None).await.is_err());
+        assert!(s.save_send(&f, Some(("a.txt".into(), vec![1; 100])), None, &Draft::default()).await.is_err());
         assert!(sv.list("sends").is_empty());
-        s.save_send(&f, Some(("a.txt".into(), vec![1; 100])), None).await.unwrap();
+        s.save_send(&f, Some(("a.txt".into(), vec![1; 100])), None, &Draft::default()).await.unwrap();
         assert_eq!(sv.list("sends").len(), 1);
 
         let mut all = vec![Next::Fine];
         all.extend(&plan);
         let (sv, s) = start(&all);
-        let i = s.save_item(&login("Shop", "me", "one"), &[]).await.unwrap();
+        let i = s.save_item(&login("Shop", "me", "one"), &[], &Draft::default()).await.unwrap();
         assert!(s.upload_attachment(&i.id, "a.txt", vec![1; 100]).await.is_err());
         assert_eq!(sv.list("ciphers")[0]["attachments"].as_array().unwrap().len(), 0);
         s.upload_attachment(&i.id, "a.txt", vec![1; 100]).await.unwrap();
@@ -324,7 +372,8 @@ async fn no_connection_at_all_is_not_unsure() {
     let api = Api::new(Urls::new("self", &format!("http://{free}")).unwrap(), "t", "t");
     api.set_tokens(Tokens { access: "made-up".into(), refresh: "made-up".into(), expires: api::now() + 3600 });
     s.api = Arc::new(api);
-    let e = s.save_item(&login("Shop", "me", "one"), &[]).await.err().unwrap();
+    let page = Draft::default();
+    let e = s.save_item(&login("Shop", "me", "one"), &[], &page).await.err().unwrap();
     assert!(!e.is::<Unsure>());
-    assert!(s.unsure.lock().unwrap().is_empty());
+    assert!(page.names().is_empty());
 }

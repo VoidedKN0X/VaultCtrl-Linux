@@ -419,6 +419,10 @@ impl Api {
             Err(e) => return Err(lost(e, change)),
         };
         let v = understood(&text);
+        // (The change may have been passed on before that page came back.)
+        if change && status.is_success() && v.is_err() {
+            return Err(Unsure.into());
+        }
         if !status.is_success() {
             bail!("{}", v.ok().as_ref().and_then(error_message).unwrap_or_else(|| format!("the server answered {status}")));
         }

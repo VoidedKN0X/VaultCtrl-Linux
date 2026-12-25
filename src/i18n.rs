@@ -154,6 +154,11 @@ pub fn err(e: &anyhow::Error) -> String {
     out.join(": ")
 }
 
+/// "Couldn't save: …"; only the message itself when it isn't sure whether it was done.
+pub fn failed(what: &str, e: &anyhow::Error) -> String {
+    if e.is::<vaultcore::bw::api::Unsure>() { err(e) } else { what.replace("{error}", &err(e)) }
+}
+
 #[cfg(test)]
 mod err_tests {
     #[test]

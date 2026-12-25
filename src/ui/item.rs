@@ -193,7 +193,7 @@ fn add_attachment(w: &Window, item_id: &str) {
                     w.refresh().await;
                 }
                 Err(e) => {
-                    w.toast(&f("Couldn't upload: {error}", &[("error", &crate::i18n::err(&e))]));
+                    w.toast(&crate::i18n::failed(t("Couldn't upload: {error}"), &e));
                     w.refresh().await;
                 }
             }
@@ -618,7 +618,7 @@ pub fn open(w: &Window, id: &str) {
             }
             it.favorite = b.is_active();
             let Some(s) = w.session() else { return };
-            run(&w, if it.favorite { n_("Added to favourites") } else { n_("Removed from favourites") }, false, async move { s.save_item(&it, &[]).await.map(|_| ()) });
+            run(&w, if it.favorite { n_("Added to favourites") } else { n_("Removed from favourites") }, false, async move { s.save_item(&it, &[], &Default::default()).await.map(|_| ()) });
         });
     }
     let more = square("view-more-symbolic", t("More"));

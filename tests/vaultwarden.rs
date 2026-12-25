@@ -67,7 +67,7 @@ async fn register(server: &str, email: &str, password: &str) {
         l.login.username = format!("alex{i}@example.test");
         l.login.password = format!("Pw-{i}-{}", "x".repeat(i));
         l.favorite = i % 5 == 0;
-        s.save_item(&l, &[]).await.expect("seed item");
+        s.save_item(&l, &[], &Default::default()).await.expect("seed item");
     }
     println!("seeded {} items", names.len());
 }
@@ -140,11 +140,11 @@ async fn against_vaultwarden() {
             l.fields.push(model::Field { name: "VC hidden".into(), value: "vc-hush".into(), kind: 1, linked_id: None });
             l.notes = "made by VaultCtrl ✓".into();
             l.favorite = true;
-            let saved = s.save_item(&l, &[]).await.expect("create login");
+            let saved = s.save_item(&l, &[], &Default::default()).await.expect("create login");
             let mut edited = saved.clone();
             edited.login.password = "Vc-Pass-2".into();
             model::record_history(&saved, &mut edited, &vaultcore::bw::api::iso_now());
-            let edited = s.save_item(&edited, &[]).await.expect("edit login");
+            let edited = s.save_item(&edited, &[], &Default::default()).await.expect("edit login");
             assert_eq!(edited.history.first().map(|h| h.password.as_str()), Some("Vc-Pass-1"));
             let mut c = Item::new(model::CARD);
             c.name = "VC Card".into();
@@ -154,31 +154,31 @@ async fn against_vaultwarden() {
             c.card.exp_month = "7".into();
             c.card.exp_year = "2031".into();
             c.card.code = "321".into();
-            s.save_item(&c, &[]).await.expect("card");
+            s.save_item(&c, &[], &Default::default()).await.expect("card");
             let mut i = Item::new(model::IDENTITY);
             i.name = "VC Identity".into();
             i.identity.first_name = "Alex".into();
             i.identity.last_name = "Vc".into();
             i.identity.email = "alex.vc@example.test".into();
-            s.save_item(&i, &[]).await.expect("identity");
+            s.save_item(&i, &[], &Default::default()).await.expect("identity");
             let mut n = Item::new(model::NOTE);
             n.name = "VC Note".into();
             n.notes = "note body\nsecond line".into();
-            s.save_item(&n, &[]).await.expect("note");
+            s.save_item(&n, &[], &Default::default()).await.expect("note");
             let (pk, public, fp) = vaultcore::bw::ssh::generate_ed25519();
             let mut k = Item::new(model::SSH_KEY);
             k.name = "VC SSH".into();
             k.ssh.private_key = pk.to_string();
             k.ssh.public_key = public;
             k.ssh.fingerprint = fp;
-            s.save_item(&k, &[]).await.expect("ssh");
+            s.save_item(&k, &[], &Default::default()).await.expect("ssh");
             s.upload_attachment(&edited.id, "vc-attachment.txt", b"uploaded by VaultCtrl".to_vec()).await.expect("upload");
             let back = s.download_attachment(&edited.id, &s.vault().unwrap().items.iter().find(|x| x.id == edited.id).unwrap().attachments[0].id).await.expect("download own");
             assert_eq!(&back[..], b"uploaded by VaultCtrl");
             // Trash, restore, and one deleted for good.
             let mut t = Item::new(model::NOTE);
             t.name = "VC Trash".into();
-            let t = s.save_item(&t, &[]).await.unwrap();
+            let t = s.save_item(&t, &[], &Default::default()).await.unwrap();
             s.trash(&t.id).await.expect("trash");
             s.sync().await.unwrap();
             assert!(s.vault().unwrap().items.iter().find(|x| x.id == t.id).unwrap().deleted.is_some());
@@ -192,14 +192,14 @@ async fn against_vaultwarden() {
             st.notes = "vc notes".into();
             st.deletion = vaultcore::bw::api::iso(vaultcore::bw::api::now() + 3 * 86400);
             st.max_access = Some(5);
-            let st = s.save_send(&st, None, Some("vcsendpw")).await.expect("text send");
+            let st = s.save_send(&st, None, Some("vcsendpw"), &Default::default()).await.expect("text send");
             assert!(st.has_password);
             println!("VC send link {}", s.send_link(&st));
             let mut sf = model::Send::default();
             sf.kind = 1;
             sf.name = "VC File Send".into();
             sf.deletion = vaultcore::bw::api::iso(vaultcore::bw::api::now() + 86400);
-            let sf = s.save_send(&sf, Some(("vc-file.txt".into(), b"file send contents".to_vec())), None).await.expect("file send");
+            let sf = s.save_send(&sf, Some(("vc-file.txt".into(), b"file send contents".to_vec())), None, &Default::default()).await.expect("file send");
             println!("VC file send link {}", s.send_link(&sf));
             s.sync().await.unwrap();
             let v = s.vault().unwrap();
@@ -234,8 +234,8 @@ async fn against_vaultwarden() {
             n.org_id = Some(org.id.clone());
             n.login.username = "vc.org".into();
             n.login.password = "Vc-Org-1".into();
-            assert!(s.save_item(&n, &[]).await.is_err(), "an organisation item needs a collection");
-            let saved = s.save_item(&n, std::slice::from_ref(&col.id)).await.expect("org item");
+            assert!(s.save_item(&n, &[], &Default::default()).await.is_err(), "an organisation item needs a collection");
+            let saved = s.save_item(&n, std::slice::from_ref(&col.id), &Default::default()).await.expect("org item");
             assert_eq!(saved.org_id.as_deref(), Some(org.id.as_str()));
             assert_eq!(saved.login.password, "Vc-Org-1");
             s.set_collections(&saved.id, std::slice::from_ref(&col.id)).await.expect("collections");
@@ -247,7 +247,7 @@ async fn against_vaultwarden() {
             n.name = "VC Argon Login".into();
             n.login.username = "argon".into();
             n.login.password = "Argon-Item-1".into();
-            s.save_item(&n, &[]).await.expect("save");
+            s.save_item(&n, &[], &Default::default()).await.expect("save");
             println!("ARGON2 OK");
         }
         // Two-step login: turn on the authenticator app and e-mail codes (local mail sink), then log in with each.
