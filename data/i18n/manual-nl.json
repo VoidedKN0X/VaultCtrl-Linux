@@ -562,5 +562,7 @@
  "There's no space left": "Er is geen ruimte meer vrij",
  "The port is already in use": "De poort is al in gebruik",
  "the server answered {status}": "de server antwoordde {status}",
- "the storage answered {status}": "de opslag antwoordde {status}"
+ "the storage answered {status}": "de opslag antwoordde {status}",
+ "no answer from the server, so it isn't sure whether this was done. Sync, then check": "geen antwoord van de server, dus het is niet zeker of dit gelukt is. Synchroniseer en kijk het na",
+ "the server didn't get it. Try again": "het is niet op de server aangekomen. Probeer het opnieuw"
 }

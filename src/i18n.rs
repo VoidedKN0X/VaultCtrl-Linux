@@ -86,6 +86,8 @@ pub const CORE_TEXTS: &[&str] = &[
     n_("the server didn't return the Send"),
     n_("the server's answer isn't a vault"),
     n_("the server's answer wasn't understood"),
+    n_("no answer from the server, so it isn't sure whether this was done. Sync, then check"),
+    n_("the server didn't get it. Try again"),
     n_("the server sent no account key"),
     n_("the server sent no account key (is this an SSO or key-connector account?)"),
     n_("the server wants you to log in again"),

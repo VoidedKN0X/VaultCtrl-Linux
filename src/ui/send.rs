@@ -135,7 +135,11 @@ fn run(w: &Window, msg: &'static str, pop: bool, fut: impl std::future::Future<O
                     w.pop();
                 }
             }
-            Err(e) => w.toast(&crate::i18n::err(&e)),
+            Err(e) => {
+                w.toast(&crate::i18n::err(&e));
+                // (A lost answer was looked up with a sync.)
+                w.refresh().await;
+            }
         }
     });
 }
@@ -373,7 +377,8 @@ fn editor(w: &Window, s: Send) {
                 return;
             }
             let Some(ses) = w.session() else { return };
-            let picked = file.borrow_mut().take();
+            // (A copy: after a failed upload the chosen file is still there for another try.)
+            let picked = file.borrow().clone();
             let p = password.borrow().clone();
             // "" keeps an existing password; a new one replaces it.
             let pw_arg = if p.is_empty() { if s.has_password { Some(String::new()) } else { None } } else { Some(p) };
@@ -389,7 +394,10 @@ fn editor(w: &Window, s: Send) {
                         w.refresh().await;
                         w.pop();
                     }
-                    Err(e) => w.toast(&f("Couldn't save: {error}", &[("error", &crate::i18n::err(&e))])),
+                    Err(e) => {
+                        w.toast(&f("Couldn't save: {error}", &[("error", &crate::i18n::err(&e))]));
+                        w.refresh().await;
+                    }
                 }
             });
         });

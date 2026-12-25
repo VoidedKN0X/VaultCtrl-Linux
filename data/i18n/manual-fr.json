@@ -562,5 +562,7 @@
  "There's no space left": "Il n'y a plus d'espace libre",
  "The port is already in use": "Le port est déjà utilisé",
  "the server answered {status}": "le serveur a répondu {status}",
- "the storage answered {status}": "le stockage a répondu {status}"
+ "the storage answered {status}": "le stockage a répondu {status}",
+ "no answer from the server, so it isn't sure whether this was done. Sync, then check": "pas de réponse du serveur, on ne sait donc pas si c'est fait. Synchronisez, puis vérifiez",
+ "the server didn't get it. Try again": "le serveur ne l'a pas reçu. Réessayez"
 }

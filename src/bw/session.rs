@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
-use super::api::{self, Api, Login, LoginOk, Tokens, Urls, field, field_str};
+use super::api::{self, Api, Login, LoginOk, Tokens, Unsure, Urls, field, field_str};
 use super::crypto::{self, EncString, Kdf, SymKey};
 use super::model::{self, Item, Keys, Vault};
 
@@ -108,6 +108,22 @@ pub struct Session {
     keys: RwLock<Option<Arc<Keys>>>,
     raw: Mutex<Value>,
     store: Arc<dyn Store>,
+    /// New items, folders and Sends whose save got no answer: the list and the encrypted name.
+    unsure: Mutex<Vec<(&'static str, String)>>,
+}
+
+/// The entry in a list ("ciphers", "folders", "sends") that a test accepts.
+fn entry(raw: &Value, list: &str, f: impl Fn(&Value) -> bool) -> Option<Value> {
+    field(raw, list)?.as_array()?.iter().find(|c| f(c)).cloned()
+}
+
+/// Every save encrypts the name anew, so the encrypted name says which save an entry came from.
+fn named(raw: &Value, list: &str, enc_name: &str) -> Option<Value> {
+    entry(raw, list, |c| field_str(c, "name").as_deref() == Some(enc_name))
+}
+
+fn by_id(raw: &Value, list: &str, id: &str) -> Option<Value> {
+    entry(raw, list, |c| field_str(c, "id").as_deref() == Some(id))
 }
 
 fn decrypt_org_keys(raw: &Value, user: &SymKey, private_key: Option<&str>) -> HashMap<String, SymKey> {
@@ -132,7 +148,7 @@ impl Session {
         api.set_tokens(tokens);
         let s2 = store.clone();
         api.on_tokens(move |t| s2.save_tokens(t));
-        Session { api, account: Mutex::new(account), keys: RwLock::new(None), raw: Mutex::new(cache), store }
+        Session { api, account: Mutex::new(account), keys: RwLock::new(None), raw: Mutex::new(cache), store, unsure: Mutex::default() }
     }
 
     /// Finishes a password login: decrypts the user key with the master key and keeps the account.
@@ -155,7 +171,7 @@ impl Session {
         store.save_tokens(&ok.tokens);
         let s2 = store.clone();
         p.api.on_tokens(move |t| s2.save_tokens(t));
-        let s = Session { api: p.api.clone(), account: Mutex::new(account), keys: RwLock::new(Some(Arc::new(Keys { user, orgs: HashMap::new() }))), raw: Mutex::new(Value::Null), store };
+        let s = Session { api: p.api.clone(), account: Mutex::new(account), keys: RwLock::new(Some(Arc::new(Keys { user, orgs: HashMap::new() }))), raw: Mutex::new(Value::Null), store, unsure: Mutex::default() };
         Ok(s)
     }
 
@@ -187,7 +203,7 @@ impl Session {
         store.save_tokens(&ok.tokens);
         let s2 = store.clone();
         api.on_tokens(move |t| s2.save_tokens(t));
-        let session = Session { api, account: Mutex::new(account), keys: RwLock::new(Some(Arc::new(Keys { user, orgs: HashMap::new() }))), raw: Mutex::new(Value::Null), store };
+        let session = Session { api, account: Mutex::new(account), keys: RwLock::new(Some(Arc::new(Keys { user, orgs: HashMap::new() }))), raw: Mutex::new(Value::Null), store, unsure: Mutex::default() };
         session.apply_sync(sync)?;
         Ok(session)
     }
@@ -345,6 +361,47 @@ impl Session {
         self.store.save_cache(&r);
     }
 
+    /// A change whose answer got lost: syncs, and `look` finds in the vault what the server made of it.
+    /// Without a sync it stays `Unsure`.
+    async fn sure(&self, r: anyhow::Result<Value>, look: impl Fn(&Value) -> Option<Value>) -> anyhow::Result<Value> {
+        match r {
+            Err(e) if e.is::<Unsure>() => {
+                if self.sync().await.is_err() {
+                    return Err(e);
+                }
+                let raw = self.raw.lock().map(|r| r.clone()).map_err(|_| anyhow!("lock"))?;
+                look(&raw).ok_or_else(|| anyhow!("the server didn't get it. Try again"))
+            }
+            r => r,
+        }
+    }
+
+    /// Makes something new, once: a lost answer is looked up, and remembered for the next try.
+    async fn create(&self, list: &'static str, path: &str, body: Value, enc_name: &str) -> anyhow::Result<Value> {
+        let r = self.api.call(Method::POST, path, Some(body)).await;
+        if r.as_ref().is_err_and(|e| e.is::<Unsure>()) {
+            if let Ok(mut u) = self.unsure.lock() {
+                u.push((list, enc_name.to_string()));
+            }
+        }
+        self.sure(r, |raw| named(raw, list, enc_name)).await
+    }
+
+    /// The entry an earlier save without an answer did make after all, when `same` says it's this one.
+    async fn made_before(&self, list: &'static str, same: impl Fn(&Value) -> bool) -> anyhow::Result<Option<Value>> {
+        let names: Vec<String> = self.unsure.lock().map(|u| u.iter().filter(|(l, _)| *l == list).map(|(_, n)| n.clone()).collect()).unwrap_or_default();
+        if names.is_empty() {
+            return Ok(None);
+        }
+        self.sync().await?;
+        let raw = self.raw.lock().map(|r| r.clone()).map_err(|_| anyhow!("lock"))?;
+        let found = names.iter().filter_map(|n| named(&raw, list, n).map(|c| (n, c))).find(|(_, c)| same(c));
+        if let (Some((n, _)), Ok(mut u)) = (&found, self.unsure.lock()) {
+            u.retain(|(_, x)| x != *n);
+        }
+        Ok(found.map(|(_, c)| c))
+    }
+
     fn raw_item(&self, id: &str) -> Option<Value> {
         let r = self.raw.lock().ok()?;
         field(&r, "ciphers")?.as_array()?.iter().find(|c| field_str(c, "id").as_deref() == Some(id)).cloned()
@@ -360,7 +417,23 @@ impl Session {
     /// Creates or updates an item. New organisation items need at least one collection.
     pub async fn save_item(&self, item: &Item, collections: &[String]) -> anyhow::Result<Item> {
         let keys = self.keys().ok_or_else(|| anyhow!("locked"))?;
+        let mut again: Item;
+        let mut item = item;
+        if item.id.is_empty() {
+            let same = |c: &Value| {
+                let x = model::decrypt_item(c, &keys);
+                x.kind == item.kind && x.name == item.name && x.login.username == item.login.username && x.org_id == item.org_id.clone().filter(|o| !o.is_empty())
+            };
+            if let Some(c) = self.made_before("ciphers", same).await? {
+                // Saved after all: what was typed since goes into that one, not into a second.
+                again = item.clone();
+                again.id = field_str(&c, "id").unwrap_or_default();
+                again.raw = c;
+                item = &again;
+            }
+        }
         let mut body = model::encrypt_item(item, &keys).map_err(|e| anyhow!("{e}"))?;
+        let enc_name = field_str(&body, "name").unwrap_or_default();
         // Newer servers check whose keys encrypted it (Vaultwarden requires the field).
         let uid = self.account().user_id;
         if !uid.is_empty() {
@@ -371,12 +444,13 @@ impl Session {
                 if collections.is_empty() {
                     bail!("pick at least one collection");
                 }
-                self.api.call(Method::POST, "/ciphers/create", Some(json!({ "cipher": body, "collectionIds": collections }))).await?
+                self.create("ciphers", "/ciphers/create", json!({ "cipher": body, "collectionIds": collections }), &enc_name).await?
             } else {
-                self.api.call(Method::POST, "/ciphers", Some(body)).await?
+                self.create("ciphers", "/ciphers", body, &enc_name).await?
             }
         } else {
-            self.api.call(Method::PUT, &format!("/ciphers/{}", item.id), Some(body)).await?
+            let r = self.api.call(Method::PUT, &format!("/ciphers/{}", item.id), Some(body)).await;
+            self.sure(r, |raw| named(raw, "ciphers", &enc_name)).await?
         };
         let id = field_str(&res, "id").ok_or_else(|| anyhow!("the server didn't return the item"))?;
         self.update_raw("ciphers", &id, Some(res.clone()));
@@ -384,17 +458,36 @@ impl Session {
     }
 
     pub async fn set_collections(&self, id: &str, collections: &[String]) -> anyhow::Result<()> {
-        let res = self.api.call(Method::PUT, &format!("/ciphers/{id}/collections_v2"), Some(json!({ "collectionIds": collections }))).await?;
+        let res = self.api.call(Method::PUT, &format!("/ciphers/{id}/collections_v2"), Some(json!({ "collectionIds": collections }))).await;
+        let res = self
+            .sure(res, |raw| match by_id(raw, "ciphers", id) {
+                None => Some(json!({ "unavailable": true })),
+                Some(c) => {
+                    let mut now: Vec<String> = field(&c, "collectionIds").and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+                    let mut want = collections.to_vec();
+                    now.sort();
+                    want.sort();
+                    (now == want).then(|| json!({ "cipher": c }))
+                }
+            })
+            .await?;
         match field(&res, "cipher") {
             Some(c) if c.is_object() => self.update_raw("ciphers", id, Some(c.clone())),
-            _ => self.update_raw("ciphers", id, None),
+            // Out of every collection you can see: gone from your vault.
+            _ if res.is_object() => self.update_raw("ciphers", id, None),
+            _ => bail!("the server's answer wasn't understood"),
         }
         Ok(())
     }
 
     /// To the trash (kept 30 days by the server).
     pub async fn trash(&self, id: &str) -> anyhow::Result<()> {
-        self.api.call(Method::PUT, &format!("/ciphers/{id}/delete"), None).await?;
+        let r = self.api.call(Method::PUT, &format!("/ciphers/{id}/delete"), None).await;
+        self.sure(r, |raw| match by_id(raw, "ciphers", id) {
+            Some(c) if field(&c, "deletedDate").is_none() => None,
+            _ => Some(Value::Null),
+        })
+        .await?;
         if let Some(mut c) = self.raw_item(id) {
             c["deletedDate"] = json!(api::iso_now());
             self.update_raw("ciphers", id, Some(c));
@@ -403,7 +496,8 @@ impl Session {
     }
 
     pub async fn restore(&self, id: &str) -> anyhow::Result<()> {
-        let res = self.api.call(Method::PUT, &format!("/ciphers/{id}/restore"), None).await?;
+        let res = self.api.call(Method::PUT, &format!("/ciphers/{id}/restore"), None).await;
+        let res = self.sure(res, |raw| by_id(raw, "ciphers", id).filter(|c| field(c, "deletedDate").is_none())).await?;
         if res.is_object() {
             self.update_raw("ciphers", id, Some(res));
         } else if let Some(mut c) = self.raw_item(id) {
@@ -413,8 +507,13 @@ impl Session {
         Ok(())
     }
 
+    async fn delete(&self, list: &'static str, id: &str) -> anyhow::Result<()> {
+        let r = self.api.call(Method::DELETE, &format!("/{list}/{id}"), None).await;
+        self.sure(r, |raw| if by_id(raw, list, id).is_none() { Some(Value::Null) } else { None }).await.map(|_| ())
+    }
+
     pub async fn delete_forever(&self, id: &str) -> anyhow::Result<()> {
-        self.api.call(Method::DELETE, &format!("/ciphers/{id}"), None).await?;
+        self.delete("ciphers", id).await?;
         self.update_raw("ciphers", id, None);
         Ok(())
     }
@@ -423,10 +522,19 @@ impl Session {
 
     pub async fn save_folder(&self, id: Option<&str>, name: &str) -> anyhow::Result<()> {
         let keys = self.keys().ok_or_else(|| anyhow!("locked"))?;
-        let body = json!({ "name": crypto::enc(name.trim(), &keys.user) });
-        let res = match id {
-            Some(id) => self.api.call(Method::PUT, &format!("/folders/{id}"), Some(body)).await?,
-            None => self.api.call(Method::POST, "/folders", Some(body)).await?,
+        let before = match id {
+            Some(_) => None,
+            None => self.made_before("folders", |c| field_str(c, "name").and_then(|n| crypto::dec(&n, &keys.user).ok()).as_deref() == Some(name.trim())).await?,
+        };
+        let enc_name = crypto::enc(name.trim(), &keys.user);
+        let body = json!({ "name": enc_name });
+        let res = match (id, before) {
+            (Some(id), _) => {
+                let r = self.api.call(Method::PUT, &format!("/folders/{id}"), Some(body)).await;
+                self.sure(r, |raw| named(raw, "folders", &enc_name)).await?
+            }
+            (None, Some(f)) => f,
+            (None, None) => self.create("folders", "/folders", body, &enc_name).await?,
         };
         let fid = field_str(&res, "id").ok_or_else(|| anyhow!("the server didn't return the folder"))?;
         self.update_raw("folders", &fid, Some(res));
@@ -434,7 +542,7 @@ impl Session {
     }
 
     pub async fn delete_folder(&self, id: &str) -> anyhow::Result<()> {
-        self.api.call(Method::DELETE, &format!("/folders/{id}"), None).await?;
+        self.delete("folders", id).await?;
         self.update_raw("folders", id, None);
         // Its items move to "No folder" on the server; do the same here.
         let ids: Vec<Value> = {
@@ -482,13 +590,26 @@ impl Session {
         let enc_name = crypto::enc(file_name, &ik);
         let ak2 = ak.clone();
         let body = tokio::task::spawn_blocking(move || crypto::encrypt_buffer(&data, &ak2)).await?;
-        let res = self.api.call(Method::POST, &format!("/ciphers/{item_id}/attachment/v2"), Some(json!({ "key": enc_key, "fileName": enc_name, "fileSize": body.len(), "adminRequest": false }))).await?;
+        let res = self.api.call(Method::POST, &format!("/ciphers/{item_id}/attachment/v2"), Some(json!({ "key": enc_key, "fileName": enc_name, "fileSize": body.len(), "adminRequest": false }))).await;
+        // Without an answer there's no place to send the file to: an entry it did make is taken away again.
+        let lost = res.as_ref().is_err_and(|e| e.is::<Unsure>());
+        let res = self
+            .sure(res, |raw| {
+                let c = by_id(raw, "ciphers", item_id)?;
+                field(&c, "attachments")?.as_array()?.iter().find(|a| field_str(a, "fileName").as_deref() == Some(&enc_name)).cloned()
+            })
+            .await?;
+        if lost {
+            self.delete_attachment(item_id, &field_str(&res, "id").unwrap_or_default()).await?;
+            bail!("the server didn't get it. Try again");
+        }
         let att_id = field_str(&res, "attachmentId").ok_or_else(|| anyhow!("the server didn't accept the attachment"))?;
         let url = field_str(&res, "url").unwrap_or_default();
-        if api::field_i64(&res, "fileUploadType").unwrap_or(0) == 1 {
-            self.api.upload_azure(&url, body).await?;
-        } else {
-            self.api.upload(&format!("/ciphers/{item_id}/attachment/{att_id}"), &enc_name, body).await?;
+        let sent = if api::field_i64(&res, "fileUploadType").unwrap_or(0) == 1 { self.api.upload_azure(&url, body).await } else { self.api.upload(&format!("/ciphers/{item_id}/attachment/{att_id}"), &enc_name, body).await };
+        if let Err(e) = sent {
+            // No entry without its file, and no second one after another try.
+            self.delete_attachment(item_id, &att_id).await?;
+            return Err(if e.is::<Unsure>() { anyhow!("the server didn't get it. Try again") } else { e });
         }
         if let Some(c) = field(&res, "cipherResponse").filter(|c| c.is_object()) {
             self.update_raw("ciphers", item_id, Some(c.clone()));
@@ -557,27 +678,54 @@ impl Session {
                     let enc = tokio::task::spawn_blocking(move || crypto::encrypt_buffer(&data, &k2)).await?;
                     body["file"] = json!({ "fileName": enc_name });
                     body["fileLength"] = json!(enc.len());
-                    let r = self.api.call(Method::POST, "/sends/file/v2", Some(body)).await?;
+                    let send_name = field_str(&body, "name").unwrap_or_default();
+                    let r = self.api.call(Method::POST, "/sends/file/v2", Some(body)).await;
+                    let lost = r.as_ref().is_err_and(|e| e.is::<Unsure>());
+                    let r = self.sure(r, |raw| named(raw, "sends", &send_name)).await?;
+                    if lost {
+                        // (As with attachments: nowhere to send the file to.)
+                        self.delete_send(&field_str(&r, "id").unwrap_or_default()).await?;
+                        bail!("the server didn't get it. Try again");
+                    }
                     let send = field(&r, "sendResponse").cloned().ok_or_else(|| anyhow!("the server didn't accept the file"))?;
                     let url = field_str(&r, "url").unwrap_or_default();
-                    if api::field_i64(&r, "fileUploadType").unwrap_or(0) == 1 {
-                        self.api.upload_azure(&url, enc).await?;
-                    } else {
-                        self.api.upload(&url, &enc_name, enc).await?;
+                    let sent = if api::field_i64(&r, "fileUploadType").unwrap_or(0) == 1 { self.api.upload_azure(&url, enc).await } else { self.api.upload(&url, &enc_name, enc).await };
+                    if let Err(e) = sent {
+                        self.delete_send(&field_str(&send, "id").unwrap_or_default()).await?;
+                        return Err(if e.is::<Unsure>() { anyhow!("the server didn't get it. Try again") } else { e });
                     }
                     send
                 }
                 _ if s.kind == 1 => bail!("pick a file"),
-                _ => self.api.call(Method::POST, "/sends", Some(body)).await?,
+                _ => {
+                    let send_name = field_str(&body, "name").unwrap_or_default();
+                    let same = |c: &Value| {
+                        let x = model::decrypt_send(c, &keys.user);
+                        x.kind == s.kind && x.name == s.name
+                    };
+                    match self.made_before("sends", same).await? {
+                        // Made after all: it gets what was typed since. Its link keeps its own secret.
+                        Some(c) => {
+                            let old = model::decrypt_send(&c, &keys.user);
+                            let mut again = s.clone();
+                            (again.id, again.access_id, again.secret, again.has_password) = (old.id.clone(), old.access_id.clone(), old.secret.clone(), old.has_password);
+                            return Box::pin(self.save_send(&again, None, password)).await;
+                        }
+                        None => self.create("sends", "/sends", body, &send_name).await?,
+                    }
+                }
             }
         } else {
             if s.kind == 1 {
                 // A file Send's file can't change; the server keeps the file part as it is.
                 body["file"] = Value::Null;
             }
-            let r = self.api.call(Method::PUT, &format!("/sends/{}", s.id), Some(body)).await?;
+            let send_name = field_str(&body, "name").unwrap_or_default();
+            let r = self.api.call(Method::PUT, &format!("/sends/{}", s.id), Some(body)).await;
+            let r = self.sure(r, |raw| named(raw, "sends", &send_name)).await?;
             if password.is_none() && s.has_password {
-                self.api.call(Method::PUT, &format!("/sends/{}/remove-password", s.id), None).await?
+                let r = self.api.call(Method::PUT, &format!("/sends/{}/remove-password", s.id), None).await;
+                self.sure(r, |raw| by_id(raw, "sends", &s.id).filter(|c| field(c, "password").is_none())).await?
             } else {
                 r
             }
@@ -588,7 +736,7 @@ impl Session {
     }
 
     pub async fn delete_send(&self, id: &str) -> anyhow::Result<()> {
-        self.api.call(Method::DELETE, &format!("/sends/{id}"), None).await?;
+        self.delete("sends", id).await?;
         self.update_raw("sends", id, None);
         Ok(())
     }
@@ -611,3 +759,7 @@ pub fn pin_unlock(pin: &str, account: &Account, protected: &str) -> anyhow::Resu
     let k = account.kdf().derive(pin.as_bytes(), account.salt().as_bytes()).map_err(|e| anyhow!("{e}"))?;
     crypto::decrypt_user_key(&k, protected).context("wrong PIN")
 }
+
+#[cfg(test)]
+#[path = "session_tests.rs"]
+mod tests;

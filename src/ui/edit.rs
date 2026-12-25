@@ -587,7 +587,11 @@ fn editor(w: &Window, item: Item, collection: Option<String>) -> adw::Navigation
                             crate::ui::item::open(&w, &saved.id);
                         }
                     }
-                    Err(e) => w.toast(&f("Couldn't save: {error}", &[("error", &crate::i18n::err(&e))])),
+                    // What you typed stays on this page.
+                    Err(e) => {
+                        w.toast(&f("Couldn't save: {error}", &[("error", &crate::i18n::err(&e))]));
+                        w.refresh().await;
+                    }
                 }
             });
         });

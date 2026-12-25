@@ -152,6 +152,35 @@ pub fn error_message(v: &Value) -> Option<String> {
     field_str(v, "message").or_else(|| field_str(v, "error_description")).or_else(|| field_str(v, "error"))
 }
 
+/// A change was sent, but no answer came back: the server may have done it, or not.
+#[derive(Debug)]
+pub struct Unsure;
+impl std::fmt::Display for Unsure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("no answer from the server, so it isn't sure whether this was done. Sync, then check")
+    }
+}
+impl std::error::Error for Unsure {}
+
+/// A change's failed request: `Unsure` once it may have reached the server.
+fn lost(e: reqwest::Error, change: bool) -> anyhow::Error {
+    if change && !(e.is_connect() || e.is_redirect() || e.is_builder()) { Unsure.into() } else { anyhow::Error::new(e).context("couldn't reach the server") }
+}
+
+/// These come from a proxy in front of the server, which may have passed the change on.
+fn from_a_proxy(status: reqwest::StatusCode) -> bool {
+    matches!(status.as_u16(), 502..=504 | 520..=524)
+}
+
+/// The JSON in an answer (Null when it's empty). Something else, such as a proxy's sign-in page, says nothing
+/// about what was asked: never "done".
+fn understood(text: &str) -> anyhow::Result<Value> {
+    if text.trim().is_empty() {
+        return Ok(Value::Null);
+    }
+    serde_json::from_str(text).map_err(|_| anyhow!("the server's answer wasn't understood"))
+}
+
 pub struct Api {
     http: reqwest::Client,
     pub urls: Urls,
@@ -365,7 +394,7 @@ impl Api {
             if let Some(b) = body {
                 rb = rb.json(b);
             }
-            let r = rb.send().await.context("couldn't reach the server")?;
+            let r = rb.send().await.map_err(|e| lost(e, method != Method::GET))?;
             if r.status() == reqwest::StatusCode::UNAUTHORIZED && !retried {
                 retried = true;
                 self.refresh().await?;
@@ -378,15 +407,22 @@ impl Api {
     /// An authenticated API call; `path` starts with "/". Returns the JSON answer (Null when empty).
     pub async fn call(&self, method: Method, path: &str, body: Option<Value>) -> anyhow::Result<Value> {
         let url = format!("{}{}", self.urls.api, path);
+        let change = method != Method::GET;
         let r = self.send(method, &url, body.as_ref()).await?;
         let status = r.status();
-        let text = r.text().await.unwrap_or_default();
-        let v: Option<Value> = if text.trim().is_empty() { Some(Value::Null) } else { serde_json::from_str(&text).ok() };
-        if !status.is_success() {
-            bail!("{}", v.as_ref().and_then(error_message).unwrap_or_else(|| format!("the server answered {status}")));
+        if change && from_a_proxy(status) {
+            return Err(Unsure.into());
         }
-        // Something else, such as a proxy's sign-in page, says nothing about what was asked: never "done".
-        v.ok_or_else(|| anyhow!("the server's answer wasn't understood"))
+        let text = match r.text().await {
+            Ok(t) => t,
+            Err(_) if !status.is_success() => String::new(),
+            Err(e) => return Err(lost(e, change)),
+        };
+        let v = understood(&text);
+        if !status.is_success() {
+            bail!("{}", v.ok().as_ref().and_then(error_message).unwrap_or_else(|| format!("the server answered {status}")));
+        }
+        v
     }
 
     pub async fn sync(&self) -> anyhow::Result<Value> {
@@ -413,7 +449,7 @@ impl Api {
             let token = self.ensure_token().await?;
             let part = reqwest::multipart::Part::bytes(data.clone()).file_name(file_name.to_string()).mime_str("application/octet-stream")?;
             let form = reqwest::multipart::Form::new().part("data", part);
-            let r = self.client_headers(self.http.post(&url)).bearer_auth(&token).multipart(form).send().await.context("couldn't reach the server")?;
+            let r = self.client_headers(self.http.post(&url)).bearer_auth(&token).multipart(form).send().await.map_err(|e| lost(e, true))?;
             if r.status() == reqwest::StatusCode::UNAUTHORIZED && !retried {
                 retried = true;
                 self.refresh().await?;
@@ -424,7 +460,7 @@ impl Api {
                 let v: Value = r.json().await.unwrap_or(Value::Null);
                 bail!("{}", error_message(&v).unwrap_or_else(|| format!("the server answered {status}")));
             }
-            return Ok(());
+            return understood(&r.text().await.map_err(|e| lost(e, true))?).map(|_| ());
         }
     }
 
@@ -440,7 +476,8 @@ impl Api {
             .send()
             .await
             .context("couldn't upload")?;
-        if !r.status().is_success() {
+        // The storage answers "201 Created" to a stored file, nothing else.
+        if r.status() != reqwest::StatusCode::CREATED {
             bail!("the storage answered {}", r.status());
         }
         Ok(())
@@ -581,7 +618,10 @@ mod tests {
         // Servers answer a delete with nothing at all, and other changes with JSON.
         assert_eq!(answering("200 OK", "").call(Method::DELETE, "/sends/1", None).await.unwrap(), Value::Null);
         assert_eq!(answering("200 OK", "{\"id\":\"1\"}").call(Method::PUT, "/sends/1", None).await.unwrap()["id"], "1");
-        let e = answering("502 Bad Gateway", "<html>").call(Method::DELETE, "/sends/1", None).await.unwrap_err().to_string();
-        assert!(e.contains("502"), "{e}");
+        // A refusal is one; an answer from a proxy leaves it open.
+        let e = answering("500 Internal Server Error", "<html>").call(Method::DELETE, "/sends/1", None).await.unwrap_err();
+        assert!(e.to_string().contains("500") && !e.is::<Unsure>(), "{e}");
+        assert!(answering("502 Bad Gateway", "<html>").call(Method::DELETE, "/sends/1", None).await.unwrap_err().is::<Unsure>());
+        assert!(!answering("502 Bad Gateway", "<html>").call(Method::GET, "/sends/1", None).await.unwrap_err().is::<Unsure>());
     }
 }

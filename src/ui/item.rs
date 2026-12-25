@@ -192,7 +192,10 @@ fn add_attachment(w: &Window, item_id: &str) {
                     w.toast(t("Attachment added"));
                     w.refresh().await;
                 }
-                Err(e) => w.toast(&f("Couldn't upload: {error}", &[("error", &crate::i18n::err(&e))])),
+                Err(e) => {
+                    w.toast(&f("Couldn't upload: {error}", &[("error", &crate::i18n::err(&e))]));
+                    w.refresh().await;
+                }
             }
         });
     });
@@ -209,7 +212,11 @@ fn run(w: &Window, done_msg: &'static str, pop: bool, fut: impl std::future::Fut
                     w.pop();
                 }
             }
-            Err(e) => w.toast(&crate::i18n::err(&e)),
+            Err(e) => {
+                w.toast(&crate::i18n::err(&e));
+                // (A lost answer was looked up with a sync.)
+                w.refresh().await;
+            }
         }
     });
 }

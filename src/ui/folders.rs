@@ -18,7 +18,11 @@ fn run(w: &Window, msg: &'static str, fut: impl std::future::Future<Output = any
                 w.toast(t(msg));
                 w.refresh().await;
             }
-            Err(e) => w.toast(&crate::i18n::err(&e)),
+            Err(e) => {
+                w.toast(&crate::i18n::err(&e));
+                // (A lost answer was looked up with a sync.)
+                w.refresh().await;
+            }
         }
     });
 }
