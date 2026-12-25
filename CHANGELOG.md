@@ -4,6 +4,10 @@ What changed in each release of VaultCtrl for Linux, newest first. Every release
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.VaultCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.13 (2026-12-25)
+
+Saving an item, folder or Send whose answer got lost made a second one when you tapped Save again; VaultCtrl now looks up whether it arrived and goes on with that one. When it isn't sure, it says so. In rare cases a double item is still possible. A web page instead of the server's answer (a proxy or a login page in between) no longer counts as saved. Tested with a stand-in server, not with a real one.
+
 ## v1.0.12 (2026-12-24)
 
 Security: while VaultCtrl is locked, open menus and windows are hidden too, and when you switch to another app its window shows only its name. The question for your master password on a protected item stays open while it's checked; after a slow check of a wrong password it no longer responded. Escape closes quick search.

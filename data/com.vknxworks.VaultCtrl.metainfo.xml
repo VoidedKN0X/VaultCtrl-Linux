@@ -90,6 +90,12 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.0.13" date="2026-12-25">
+      <description>
+        <p>Saving an item, folder or Send whose answer got lost made a second one when you tapped Save again; VaultCtrl now looks up whether it arrived and goes on with that one. When it isn't sure, it says so. In rare cases a double item is still possible. A web page instead of the server's answer (a proxy or a login page in between) no longer counts as saved. Tested with a stand-in server, not with a real one.</p>
+      </description>
+      <url type="details">https://github.com/VoidedKN0X/VaultCtrl-Linux/releases/tag/v1.0.13</url>
+    </release>
     <release version="1.0.12" date="2026-12-24">
       <description>
         <p>Security: while VaultCtrl is locked, open menus and windows are hidden too, and when you switch to another app its window shows only its name. The question for your master password on a protected item stays open while it's checked; after a slow check of a wrong password it no longer responded. Escape closes quick search.</p>
