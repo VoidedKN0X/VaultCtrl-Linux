@@ -162,9 +162,22 @@ impl std::fmt::Display for Unsure {
 }
 impl std::error::Error for Unsure {}
 
+/// What [e] says to you: the server's address may be wrong, or the server can't be reached.
+fn unreached(e: reqwest::Error) -> anyhow::Error {
+    use std::error::Error;
+    let mut at: Option<&dyn Error> = Some(&e);
+    while let Some(x) = at {
+        if let Some(host) = x.to_string().strip_prefix(SENT_ON) {
+            return anyhow!("the server sent this change on to another address ({host}), so it wasn't carried out. Check the server address in VaultCtrl");
+        }
+        at = x.source();
+    }
+    anyhow::Error::new(e).context("couldn't reach the server")
+}
+
 /// A change's failed request: `Unsure` once it may have reached the server.
 fn lost(e: reqwest::Error, change: bool) -> anyhow::Error {
-    if change && !(e.is_connect() || e.is_redirect() || e.is_builder()) { Unsure.into() } else { anyhow::Error::new(e).context("couldn't reach the server") }
+    if change && !(e.is_connect() || e.is_redirect() || e.is_builder()) { Unsure.into() } else { unreached(e) }
 }
 
 /// These come from a proxy in front of the server, which may have passed the change on.
@@ -183,6 +196,8 @@ fn understood(text: &str) -> anyhow::Result<Value> {
 
 pub struct Api {
     http: reqwest::Client,
+    /// For everything that isn't a GET.
+    changes: reqwest::Client,
     pub urls: Urls,
     pub device_id: String,
     pub device_name: String,
@@ -193,21 +208,31 @@ pub struct Api {
     client_id: Mutex<String>,
 }
 
+const SENT_ON: &str = "vaultctrl-sent-on:";
+
+fn client(changes: bool) -> reqwest::Client {
+    reqwest::Client::builder()
+        .user_agent(concat!("VaultCtrl/", env!("CARGO_PKG_VERSION"), " (Linux)"))
+        .timeout(std::time::Duration::from_secs(60))
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .https_only(false)
+        // A token or the password's hash never follows a redirect to another server.
+        .redirect(reqwest::redirect::Policy::custom(move |a| {
+            let same = a.previous().first().is_some_and(|f| f.scheme() == a.url().scheme() && f.host_str() == a.url().host_str() && f.port_or_known_default() == a.url().port_or_known_default());
+            // After 301, 302 or 303 a change goes on as a GET: its "200 OK" would only say that the page is there.
+            if changes && !(same && matches!(a.status().as_u16(), 307 | 308)) {
+                let host = a.url().host_str().unwrap_or("").to_string();
+                return a.error(format!("{SENT_ON}{host}"));
+            }
+            if same && a.previous().len() <= 5 { a.follow() } else { a.error("the server sent VaultCtrl to another address") }
+        }))
+        .build()
+        .expect("HTTP client")
+}
+
 impl Api {
     pub fn new(urls: Urls, device_id: &str, device_name: &str) -> Api {
-        let http = reqwest::Client::builder()
-            .user_agent(concat!("VaultCtrl/", env!("CARGO_PKG_VERSION"), " (Linux)"))
-            .timeout(std::time::Duration::from_secs(60))
-            .connect_timeout(std::time::Duration::from_secs(15))
-            .https_only(false)
-            // A token or the password's hash never follows a redirect to another server.
-            .redirect(reqwest::redirect::Policy::custom(|a| {
-                let same = a.previous().first().is_some_and(|f| f.scheme() == a.url().scheme() && f.host_str() == a.url().host_str() && f.port_or_known_default() == a.url().port_or_known_default());
-                if same && a.previous().len() <= 5 { a.follow() } else { a.error("the server sent VaultCtrl to another address") }
-            }))
-            .build()
-            .expect("HTTP client");
-        Api { http, urls, device_id: device_id.into(), device_name: device_name.into(), tokens: Mutex::new(Tokens::default()), on_tokens: Mutex::new(None), client_id: Mutex::new(CLIENT_NAME.into()) }
+        Api { http: client(false), changes: client(true), urls, device_id: device_id.into(), device_name: device_name.into(), tokens: Mutex::new(Tokens::default()), on_tokens: Mutex::new(None), client_id: Mutex::new(CLIENT_NAME.into()) }
     }
 
     pub fn set_tokens(&self, t: Tokens) {
@@ -235,6 +260,11 @@ impl Api {
         }
     }
 
+    fn request(&self, method: Method, url: impl reqwest::IntoUrl) -> reqwest::RequestBuilder {
+        let c = if method == Method::GET { &self.http } else { &self.changes };
+        self.client_headers(c.request(method, url))
+    }
+
     fn client_headers(&self, rb: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
         rb.header("Device-Type", DEVICE_TYPE.to_string())
             .header("Bitwarden-Client-Name", CLIENT_NAME)
@@ -247,7 +277,7 @@ impl Api {
 
     /// The account's KDF settings, and the salt when the server keeps one apart from the e-mail.
     pub async fn prelogin(&self, email: &str) -> anyhow::Result<(Kdf, Option<String>)> {
-        let r = self.client_headers(self.http.post(format!("{}/accounts/prelogin", self.urls.identity))).json(&json!({ "email": email.trim() })).send().await.context("couldn't reach the server")?;
+        let r = self.request(Method::POST, format!("{}/accounts/prelogin", self.urls.identity)).json(&json!({ "email": email.trim() })).send().await.map_err(unreached)?;
         let status = r.status();
         let v: Value = r.json().await.unwrap_or(Value::Null);
         if !status.is_success() {
@@ -258,7 +288,7 @@ impl Api {
     }
 
     async fn token(&self, form: Vec<(&str, String)>) -> anyhow::Result<Login> {
-        let r = self.client_headers(self.http.post(format!("{}/connect/token", self.urls.identity))).form(&form).send().await.context("couldn't reach the server")?;
+        let r = self.request(Method::POST, format!("{}/connect/token", self.urls.identity)).form(&form).send().await.map_err(unreached)?;
         let status = r.status();
         let v: Value = r.json().await.unwrap_or(Value::Null);
         if status.is_success() {
@@ -339,7 +369,7 @@ impl Api {
     }
 
     async fn anonymous(&self, method: Method, path: &str, body: Value) -> anyhow::Result<Value> {
-        let r = self.client_headers(self.http.request(method, format!("{}{}", self.urls.api, path))).json(&body).send().await.context("couldn't reach the server")?;
+        let r = self.request(method, format!("{}{}", self.urls.api, path)).json(&body).send().await.map_err(unreached)?;
         let status = r.status();
         let text = r.text().await.unwrap_or_default();
         let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
@@ -390,7 +420,7 @@ impl Api {
         let mut retried = false;
         loop {
             let token = self.ensure_token().await?;
-            let mut rb = self.client_headers(self.http.request(method.clone(), url)).bearer_auth(&token);
+            let mut rb = self.request(method.clone(), url).bearer_auth(&token);
             if let Some(b) = body {
                 rb = rb.json(b);
             }
@@ -453,7 +483,7 @@ impl Api {
             let token = self.ensure_token().await?;
             let part = reqwest::multipart::Part::bytes(data.clone()).file_name(file_name.to_string()).mime_str("application/octet-stream")?;
             let form = reqwest::multipart::Form::new().part("data", part);
-            let r = self.client_headers(self.http.post(&url)).bearer_auth(&token).multipart(form).send().await.map_err(|e| lost(e, true))?;
+            let r = self.request(Method::POST, &url).bearer_auth(&token).multipart(form).send().await.map_err(|e| lost(e, true))?;
             if r.status() == reqwest::StatusCode::UNAUTHORIZED && !retried {
                 retried = true;
                 self.refresh().await?;
@@ -471,7 +501,7 @@ impl Api {
     /// Uploads to Bitwarden's cloud storage (Azure block blob, "fileUploadType": 1).
     pub async fn upload_azure(&self, url: &str, data: Vec<u8>) -> anyhow::Result<()> {
         let r = self
-            .http
+            .changes
             .put(url)
             .header("x-ms-blob-type", "BlockBlob")
             .header("x-ms-version", "2020-04-08")
@@ -613,6 +643,45 @@ mod tests {
         let a = Api::new(Urls::new("self", &format!("http://{at}")).unwrap(), "test", "test");
         a.set_tokens(Tokens { access: "made-up".into(), refresh: "made-up".into(), expires: now() + 3600 });
         a
+    }
+
+    #[tokio::test]
+    async fn a_change_that_would_go_on_as_a_get_isnt_done() {
+        use std::io::{Read, Write};
+        // Sends /api/old on to /new, says yes there, and keeps what it was asked.
+        let moved = |status: u16| {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let (at, seen) = (l.local_addr().unwrap(), std::sync::Arc::new(Mutex::new(vec![])));
+            let log = seen.clone();
+            std::thread::spawn(move || {
+                for mut c in l.incoming().flatten() {
+                    let mut b = [0u8; 8192];
+                    let n = c.read(&mut b).unwrap_or(0);
+                    let line = String::from_utf8_lossy(&b[..n]).lines().next().unwrap_or("").replace(" HTTP/1.1", "");
+                    let head = if line.ends_with("/api/old") { format!("{status} Moved\r\nLocation: /new") } else { "200 OK".into() };
+                    log.lock().unwrap().push(line);
+                    let _ = write!(c, "HTTP/1.1 {head}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                }
+            });
+            let a = Api::new(Urls::new("self", &format!("http://{at}")).unwrap(), "test", "test");
+            a.set_tokens(Tokens { access: "made-up".into(), refresh: "made-up".into(), expires: now() + 3600 });
+            (a, seen)
+        };
+        for status in [301, 302, 303] {
+            for m in [Method::DELETE, Method::POST, Method::PUT] {
+                let (a, seen) = moved(status);
+                let e = a.call(m.clone(), "/old", None).await.unwrap_err();
+                assert!(!e.is::<Unsure>() && e.to_string().contains("(127.0.0.1), so it wasn't carried out"), "{status} {m}: {e:#}");
+                // Sent once, and nothing went on.
+                assert_eq!(*seen.lock().unwrap(), [format!("{m} /api/old")]);
+            }
+        }
+        // With 307 and 308 the change itself goes on, and what is only read may always go on.
+        for (status, m) in [(307, Method::DELETE), (308, Method::DELETE), (302, Method::GET)] {
+            let (a, seen) = moved(status);
+            assert!(a.call(m.clone(), "/old", None).await.is_ok());
+            assert_eq!(*seen.lock().unwrap(), [format!("{m} /api/old"), format!("{m} /new")]);
+        }
     }
 
     #[tokio::test]

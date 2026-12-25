@@ -1,4 +1,11 @@
 {
+"This couldn't be saved. Is this phone's storage full?": "Dit kon niet bewaard worden. Is de opslag van deze telefoon vol?",
+"The offline copy of your vault couldn't be read. It comes back with the next sync.": "De offline kopie van je kluis kon niet gelezen worden. Ze komt terug bij de volgende synchronisatie.",
+"Settings: some are back to how they were at first, and the vault locks as soon as you leave. Check them.": "Instellingen: sommige staan weer zoals in het begin, en de kluis vergrendelt zodra je weggaat. Kijk ze na.",
+"How strongly your server protects your master password: what VaultCtrl knew of it. It learns that again at the next login.": "Hoe sterk je server je hoofdwachtwoord beschermt: wat VaultCtrl daarvan wist. Dat leert het opnieuw bij de volgende aanmelding.",
+"What couldn't be read was not deleted.": "Wat niet gelezen kon worden, is niet gewist.",
+"Something saved couldn't be read": "Iets dat bewaard was, kon niet gelezen worden",
+"the server sent this change on to another address ({host}), so it wasn't carried out. Check the server address in VaultCtrl": "de server stuurde deze wijziging door naar een ander adres ({host}), dus ze is niet uitgevoerd. Controleer het serveradres in VaultCtrl",
 "GOOGLE-FREE · TELEMETRY-FREE · ARM64": "GOOGLE-VRIJ · ZONDER TELEMETRIE · ARM64",
  "(no name)": "(geen naam)",
  "(unreadable name)": "(onleesbare naam)",

@@ -123,8 +123,19 @@ fn answered(s: &str) -> Option<(&'static str, &str)> {
     [n_("the server answered {status}"), n_("the storage answered {status}")].into_iter().find_map(|t| Some((t, s.strip_prefix(t.strip_suffix("{status}")?)?)))
 }
 
+const SENT_ON: &str = n_("the server sent this change on to another address ({host}), so it wasn't carried out. Check the server address in VaultCtrl");
+
+/// The host in [SENT_ON]'s sentence.
+fn sent_on(s: &str) -> Option<&str> {
+    let (a, b) = SENT_ON.split_once("{host}")?;
+    s.strip_prefix(a)?.strip_suffix(b)
+}
+
 /// One part of an error's chain in the phone's language.
 fn part(s: &str) -> String {
+    if let Some(host) = sent_on(s) {
+        return tr(SENT_ON).replace("{host}", host);
+    }
     match answered(s) {
         Some((t, status)) => tr(t).replace("{status}", status),
         None => tr(s),
@@ -179,6 +190,7 @@ mod err_tests {
         assert_eq!(super::answered("the server answered 502 Bad Gateway"), Some(("the server answered {status}", "502 Bad Gateway")));
         assert_eq!(super::answered("the storage answered 403"), Some(("the storage answered {status}", "403")));
         assert_eq!(super::answered("the server didn't return the item"), None);
+        assert_eq!(super::sent_on(&super::SENT_ON.replace("{host}", "127.0.0.1")), Some("127.0.0.1"));
     }
 }
 

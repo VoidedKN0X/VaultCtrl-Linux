@@ -26,6 +26,8 @@ mod plain;
 mod app;
 mod data;
 mod i18n;
+#[allow(dead_code)]
+mod intact;
 mod rt;
 mod theme;
 mod ui;

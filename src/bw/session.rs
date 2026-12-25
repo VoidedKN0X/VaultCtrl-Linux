@@ -474,6 +474,8 @@ impl Session {
                 self.create("ciphers", "/ciphers", body, &enc_name, draft).await?
             }
         } else {
+            // (Its name on the server changes with this: should the answer get lost, the next try finds it by the new one.)
+            draft.add(&enc_name);
             let r = answered(self.api.call(Method::PUT, &format!("/ciphers/{}", item.id), Some(body)).await, |v| field_str(v, "id").is_some());
             let r = self.sure(r, |raw| named(raw, "ciphers", &enc_name)).await?;
             draft.forget();

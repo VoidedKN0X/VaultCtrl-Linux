@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use vaultcore::bw::generator;
 
+use crate::intact;
+
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
 #[serde(default)]
 pub struct Prefs {
@@ -79,21 +81,25 @@ pub fn data_dir() -> PathBuf {
     gtk::glib::user_data_dir().join(if crate::test_mode() { "vaultctrl-test" } else { "vaultctrl" })
 }
 
-fn path() -> PathBuf {
+pub fn path() -> PathBuf {
     dir().join("settings.json")
 }
 
 pub fn load() -> Prefs {
-    std::fs::read(path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    let (mut p, state) = intact::load_checked::<Prefs>(&path());
+    if state.suspect() {
+        // Nobody knows how strict it was: as strict as it gets, and the window says that you should look.
+        p.vault_timeout = 0;
+        p.lock_with_phone = true;
+        p.pin_needs_password_on_restart = true;
+        save(&p);
+    }
+    p
 }
 
 pub fn save(p: &Prefs) {
-    let path = path();
-    if let Some(d) = path.parent() {
-        let _ = std::fs::create_dir_all(d);
-    }
-    if let Ok(j) = serde_json::to_vec_pretty(p) {
-        crate::data::store::write_private(&path, &j);
+    if !serde_json::to_vec_pretty(p).is_ok_and(|j| intact::write(&path(), &j).is_ok()) {
+        crate::data::store::not_saved();
     }
 }
 
@@ -170,7 +176,7 @@ pub fn restore(file: &serde_json::Value) -> Prefs {
 
 // ---------- The strongest password protection each account has shown ----------
 
-fn kdf_path() -> PathBuf {
+pub fn kdf_path() -> PathBuf {
     data_dir().join("kdf-seen.json")
 }
 
@@ -181,7 +187,7 @@ fn kdf_key(base: &str, email: &str) -> String {
 }
 
 fn kdf_seen() -> std::collections::BTreeMap<String, u64> {
-    std::fs::read(kdf_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    intact::load(&kdf_path())
 }
 
 /// The strongest key-stretching setting ([vaultcore::bw::crypto::Kdf::strength]) the server has
@@ -197,9 +203,8 @@ pub fn kdf_remember(base: &str, email: &str, strength: u64) {
     let k = kdf_key(base, email);
     if m.get(&k).is_none_or(|old| *old < strength) {
         m.insert(k, strength);
-        let _ = std::fs::create_dir_all(data_dir());
         if let Ok(j) = serde_json::to_vec(&m) {
-            crate::data::store::write_private(&kdf_path(), &j);
+            let _ = intact::write(&kdf_path(), &j);
         }
     }
 }

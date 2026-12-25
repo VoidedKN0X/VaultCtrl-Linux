@@ -120,7 +120,7 @@ impl Window {
         let toast = adw::Toast::new("");
         // Fewer characters a line when the text is large, or the message is measured wider than the
         // screen, too low for its lines, and the first and last line are cut off.
-        let chars = (34.0 * 98304.0 / gtk::Settings::default().map_or(98304, |s| s.gtk_xft_dpi()).max(98304) as f64) as i32;
+        let chars = (30.0 * 98304.0 / gtk::Settings::default().map_or(98304, |s| s.gtk_xft_dpi()).max(98304) as f64) as i32;
         let label = gtk::Label::builder().label(text).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).max_width_chars(chars).justify(gtk::Justification::Center).build();
         toast.set_custom_title(Some(&label));
         // Time enough to read a long one.
@@ -252,9 +252,17 @@ impl Window {
             w.refresh().await;
             crate::ui::lock::run_pending(&w);
         });
-        if prefs::load().sync_on_unlock {
+        let lost = store::take_cache_lost();
+        if lost {
+            self.toast(t("The offline copy of your vault couldn't be read. It comes back with the next sync."));
+        }
+        if lost || prefs::load().sync_on_unlock {
             self.sync(true);
         }
+        crate::ui::unreadable::tell(self.widget(), &[
+            (prefs::path(), t("Settings: some are back to how they were at first, and the vault locks as soon as you leave. Check them.")),
+            (prefs::kdf_path(), t("How strongly your server protects your master password: what VaultCtrl knew of it. It learns that again at the next login.")),
+        ]);
     }
 
     /// Locks: the keys and the decrypted vault leave memory, the lock screen covers everything.

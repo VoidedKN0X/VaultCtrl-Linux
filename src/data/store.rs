@@ -15,6 +15,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -23,8 +24,22 @@ use crate::data::keys;
 use vaultcore::bw::api::Tokens;
 use vaultcore::bw::session::{Account, Store};
 
-/// Writes a file only its owner can read, atomically.
-pub fn write_private(path: &Path, data: &[u8]) {
+/// Tells you that something couldn't be saved (from any thread).
+pub fn not_saved() {
+    gtk::glib::idle_add_once(|| {
+        if let Some(w) = crate::ui::window::Window::current() {
+            w.toast(crate::i18n::t("This couldn't be saved. Is this phone's storage full?"));
+        }
+    });
+}
+
+/// Nothing is at [path]. (Not to be seen is not gone.)
+fn gone(path: &Path) -> bool {
+    path.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+}
+
+/// Writes a file only its owner can read, atomically. False: what was there is still there.
+pub fn write_private(path: &Path, data: &[u8]) -> bool {
     use std::os::unix::fs::OpenOptionsExt;
     if let Some(d) = path.parent() {
         let _ = std::fs::create_dir_all(d);
@@ -32,11 +47,11 @@ pub fn write_private(path: &Path, data: &[u8]) {
     }
     let tmp = path.with_extension("tmp");
     let ok = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp).and_then(|mut f| f.write_all(data).and_then(|_| f.sync_all()));
-    if ok.is_ok() {
-        let _ = std::fs::rename(&tmp, path);
-    } else {
+    let done = ok.is_ok() && std::fs::rename(&tmp, path).is_ok();
+    if !done {
         let _ = std::fs::remove_file(&tmp);
     }
+    done
 }
 
 fn file(name: &str) -> PathBuf {
@@ -45,8 +60,7 @@ fn file(name: &str) -> PathBuf {
 
 fn save_sealed(name: &str, plain: &[u8]) -> bool {
     let Some(k) = keys::get(keys::DATA, true) else { return false };
-    write_private(&file(name), &keys::seal(&k, plain));
-    true
+    write_private(&file(name), &keys::seal(&k, plain))
 }
 
 fn load_sealed(name: &str) -> Option<zeroize::Zeroizing<Vec<u8>>> {
@@ -56,7 +70,7 @@ fn load_sealed(name: &str) -> Option<zeroize::Zeroizing<Vec<u8>>> {
 }
 
 pub fn has_account() -> bool {
-    file("account.bin").exists()
+    !gone(&file("account.bin"))
 }
 
 pub fn load_account() -> Option<Account> {
@@ -68,7 +82,17 @@ pub fn load_tokens() -> Tokens {
 }
 
 pub fn load_cache() -> Value {
-    load_sealed("vault.bin").and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null)
+    let v = load_sealed("vault.bin").and_then(|b| serde_json::from_slice(&b).ok());
+    CACHE_LOST.store(v.is_none() && !gone(&file("vault.bin")), Ordering::SeqCst);
+    v.unwrap_or(Value::Null)
+}
+
+/// The offline copy is there, but it couldn't be read: until the next sync the vault looks empty.
+static CACHE_LOST: AtomicBool = AtomicBool::new(false);
+
+/// True once after that.
+pub fn take_cache_lost() -> bool {
+    CACHE_LOST.swap(false, Ordering::SeqCst)
 }
 
 // ------------------------------------------------------------------------------------ logging out
@@ -111,8 +135,10 @@ pub fn forget_all() -> bool {
     write_private(&file(LOGOUT_MARKER), b"1");
     sync_dir();
     test_kill("started");
-    let mut gone = true;
-    let list = std::fs::read_dir(crate::data::prefs::data_dir()).map(|l| l.flatten().map(|e| e.path()).collect::<Vec<_>>()).unwrap_or_default();
+    // (A folder that can't be listed may still hold everything.)
+    let list = std::fs::read_dir(crate::data::prefs::data_dir()).and_then(|l| l.map(|e| e.map(|e| e.path())).collect::<std::io::Result<Vec<_>>>());
+    let mut all = list.as_ref().map_or_else(|e| e.kind() == std::io::ErrorKind::NotFound, |_| true);
+    let list = list.unwrap_or_default();
     for p in list {
         // The account's files and a half-written one of them.
         let ours = p.file_stem().and_then(|s| s.to_str()).is_some_and(|s| ["account", "tokens", "vault", "unlock"].contains(&s)) && p.extension().is_some_and(|e| e == "bin" || e == "tmp");
@@ -123,7 +149,7 @@ pub fn forget_all() -> bool {
         if let Ok(m) = std::fs::metadata(&p) {
             let _ = std::fs::write(&p, vec![0u8; m.len() as usize]);
         }
-        gone &= std::fs::remove_file(&p).is_ok() || !p.exists();
+        all &= std::fs::remove_file(&p).is_ok() || gone(&p);
     }
     sync_dir();
     test_kill("erased");
@@ -136,11 +162,11 @@ pub fn forget_all() -> bool {
         *m = None;
     }
     test_kill("unlocked");
-    if gone {
+    if all {
         let _ = std::fs::remove_file(file(LOGOUT_MARKER));
         sync_dir();
     }
-    gone
+    all
 }
 
 /// Where a session keeps its files; good until the next log-out.
@@ -285,13 +311,16 @@ pub fn unlock_state() -> Unlock {
     u
 }
 
-pub fn save_unlock(u: &Unlock) {
-    if let Ok(j) = serde_json::to_vec(u) {
-        save_sealed("unlock.bin", &j);
+/// False: what was there still holds, and you are told.
+pub fn save_unlock(u: &Unlock) -> bool {
+    let saved = serde_json::to_vec(u).is_ok_and(|j| save_sealed("unlock.bin", &j));
+    if !saved {
+        not_saved();
     }
     if u.pin_set {
         remember_failures(u.pin_failures);
     }
+    saved
 }
 
 pub fn update_unlock(f: impl FnOnce(&mut Unlock)) -> Unlock {
@@ -313,20 +342,25 @@ pub fn pin_protected() -> Option<String> {
     MEMORY_PIN.lock().ok().and_then(|m| m.clone())
 }
 
-pub fn set_pin_protected(wrapped: Option<String>, persistent: bool, length: usize, pin_encrypted: String) {
-    if let Ok(mut m) = MEMORY_PIN.lock() {
-        *m = if persistent { None } else { wrapped.clone() };
+/// False: it couldn't be saved, and the PIN is as it was.
+pub fn set_pin_protected(wrapped: Option<String>, persistent: bool, length: usize, pin_encrypted: String) -> bool {
+    let in_memory = if persistent { None } else { wrapped.clone() };
+    let off = wrapped.is_none();
+    let mut u = unlock_state();
+    u.pin_set = !off;
+    u.pin_length = if off { 0 } else { length };
+    u.pin_protected = if persistent { wrapped.unwrap_or_default() } else { String::new() };
+    u.pin_encrypted = pin_encrypted;
+    u.pin_failures = 0;
+    let saved = save_unlock(&u);
+    if saved && let Ok(mut m) = MEMORY_PIN.lock() {
+        *m = in_memory;
     }
-    if wrapped.is_none() {
+    // (Only once the PIN is really off: else its wrong tries still count.)
+    if off && saved {
         forget_failures();
     }
-    update_unlock(|u| {
-        u.pin_set = wrapped.is_some();
-        u.pin_length = if wrapped.is_some() { length } else { 0 };
-        u.pin_protected = if persistent { wrapped.unwrap_or_default() } else { String::new() };
-        u.pin_encrypted = pin_encrypted;
-        u.pin_failures = 0;
-    });
+    saved
 }
 
 /// The memory-only PIN key, made again after a master password unlock.

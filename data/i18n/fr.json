@@ -1,4 +1,11 @@
 {
+"This couldn't be saved. Is this phone's storage full?": "Impossible d'enregistrer. Le stockage de ce téléphone est-il plein ?",
+"The offline copy of your vault couldn't be read. It comes back with the next sync.": "La copie hors ligne de votre coffre n'a pas pu être lue. Elle revient à la prochaine synchronisation.",
+"Settings: some are back to how they were at first, and the vault locks as soon as you leave. Check them.": "Réglages : certains sont revenus à leur état initial, et le coffre se verrouille dès que vous quittez l'app. Vérifiez-les.",
+"How strongly your server protects your master password: what VaultCtrl knew of it. It learns that again at the next login.": "La force avec laquelle votre serveur protège votre mot de passe principal : ce que VaultCtrl en savait. Il l'apprendra à la prochaine connexion.",
+"What couldn't be read was not deleted.": "Ce qui n'a pas pu être lu n'a pas été supprimé.",
+"Something saved couldn't be read": "Quelque chose d'enregistré n'a pas pu être lu",
+"the server sent this change on to another address ({host}), so it wasn't carried out. Check the server address in VaultCtrl": "le serveur a renvoyé cette modification vers une autre adresse ({host}), elle n'a donc pas été effectuée. Vérifiez l'adresse du serveur dans VaultCtrl",
 "(no name)": "(sans nom)",
 "(unreadable name)": "(nom illisible)",
 "0: no limit": "0 : sans limite",

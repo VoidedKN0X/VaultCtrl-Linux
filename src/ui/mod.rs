@@ -25,3 +25,4 @@ pub mod vault;
 pub mod widgets;
 pub mod window;
 pub mod you;
+pub mod unreadable;

@@ -332,8 +332,7 @@ pub fn enable_pin(w: &Window, pin: Zeroizing<String>, persistent: bool, done: im
         let r = rt::run(async move { tokio::task::spawn_blocking(move || session::pin_protect(&pin, &a, &user)).await }).await;
         match r {
             Ok(Ok(wrapped)) => {
-                store::set_pin_protected(Some(wrapped), persistent, len, enc_pin);
-                done(true);
+                done(store::set_pin_protected(Some(wrapped), persistent, len, enc_pin));
             }
             _ => done(false),
         }
