@@ -526,13 +526,29 @@ pub fn unlock_view(w: &Window, compact: bool) -> gtk::Box {
     let host = url::Url::parse(&a.urls.vault).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default();
     root.append(&gtk::Label::builder().label(format!("{} · {}", a.email, host)).css_classes(["ctrl-meta"]).wrap(true).justify(gtk::Justification::Center).build());
     let message = gtk::Label::builder().wrap(true).justify(gtk::Justification::Center).max_width_chars(32).css_classes(["dim-label"]).build();
-    root.append(&message);
+    // With a PIN pad, the text keeps the room of its longest line, so the keys stay where they are when it comes or
+    // changes. (Only the child of the stack that shows is seen or read aloud; its size is that of the largest.)
+    let keep = store::pin_available();
+    if keep {
+        message.set_valign(gtk::Align::Start);
+        let room = gtk::Stack::new();
+        room.add_child(&message);
+        room.set_visible_child(&message);
+        for x in [crate::i18n::plural(4, "Wrong PIN. {n} try left.", "Wrong PIN. {n} tries left.", &[]), t("Touch the fingerprint sensor").to_string()] {
+            let l = gtk::Label::builder().label(&x).wrap(true).justify(gtk::Justification::Center).max_width_chars(32).accessible_role(gtk::AccessibleRole::Presentation).build();
+            l.update_state(&[gtk::accessible::State::Hidden(true)]);
+            room.add_child(&l);
+        }
+        root.append(&room);
+    } else {
+        root.append(&message);
+    }
     let set_msg: Rc<dyn Fn(&str, bool)> = {
         let m = message.clone();
         Rc::new(move |text: &str, err: bool| {
             m.set_label(text);
             if err { m.add_css_class("error-text") } else { m.remove_css_class("error-text") }
-            m.set_visible(!text.is_empty());
+            m.set_visible(keep || !text.is_empty());
         })
     };
     let stack = gtk::Stack::builder().transition_type(gtk::StackTransitionType::Crossfade).vhomogeneous(false).build();
