@@ -76,6 +76,16 @@ impl Server {
                 rows[i]["deletedDate"] = json!("2026-12-25T00:00:00Z");
                 Value::Null
             }
+            ("PUT", [id, "collections_v2"]) => {
+                let i = at(rows, id).unwrap();
+                rows[i]["collectionIds"] = body["collectionIds"].clone();
+                if body["collectionIds"] == json!([]) {
+                    rows.remove(i);
+                    return json!({ "unavailable": true });
+                }
+                // (No item in the answer for "odd".)
+                if body["collectionIds"] == json!(["odd"]) { json!({}) } else { json!({ "unavailable": false, "cipher": rows[i] }) }
+            }
             ("DELETE", [id]) => {
                 rows.retain(|c| c["id"] != *id);
                 Value::Null
@@ -247,6 +257,23 @@ async fn edits_and_deletes() {
     assert!(s.delete_forever(&i.id).await.is_err());
     assert_eq!((s.vault().unwrap().items.len(), sv.list("ciphers").len()), (1, 1));
     s.delete_forever(&i.id).await.unwrap();
+    assert_eq!((s.vault().unwrap().items.len(), sv.list("ciphers").len()), (0, 0));
+}
+
+#[tokio::test]
+async fn collections() {
+    let (sv, s) = start(&[Next::Fine, Next::Fine, Next::Fine, Next::NotDone, Next::DoneSilent]);
+    let i = s.save_item(&login("Shop", "me", "one"), &[]).await.unwrap();
+    let of = |s: &Session| s.vault().unwrap().items.iter().map(|i| i.collection_ids.clone()).collect::<Vec<_>>();
+    s.set_collections(&i.id, &["a".into()]).await.unwrap();
+    assert_eq!(of(&s), [["a"]]);
+    // An answer that names no item is looked up, and the item stays.
+    s.set_collections(&i.id, &["odd".into()]).await.unwrap();
+    assert_eq!(of(&s), [["odd"]]);
+    assert!(s.set_collections(&i.id, &["b".into()]).await.is_err());
+    assert_eq!(of(&s), [["odd"]]);
+    // Out of all of them, without an answer: gone here as well.
+    s.set_collections(&i.id, &[]).await.unwrap();
     assert_eq!((s.vault().unwrap().items.len(), sv.list("ciphers").len()), (0, 0));
 }
 

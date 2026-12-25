@@ -459,6 +459,10 @@ impl Session {
 
     pub async fn set_collections(&self, id: &str, collections: &[String]) -> anyhow::Result<()> {
         let res = self.api.call(Method::PUT, &format!("/ciphers/{id}/collections_v2"), Some(json!({ "collectionIds": collections }))).await;
+        // Out of every collection you can see: "unavailable", and gone from your vault. Anything else without
+        // the item doesn't say what happened.
+        let gone = |v: &Value| field(v, "unavailable").and_then(|x| x.as_bool()) == Some(true);
+        let res = res.and_then(|v| if gone(&v) || field(&v, "cipher").is_some_and(|c| c.is_object()) { Ok(v) } else { Err(Unsure.into()) });
         let res = self
             .sure(res, |raw| match by_id(raw, "ciphers", id) {
                 None => Some(json!({ "unavailable": true })),
@@ -473,9 +477,7 @@ impl Session {
             .await?;
         match field(&res, "cipher") {
             Some(c) if c.is_object() => self.update_raw("ciphers", id, Some(c.clone())),
-            // Out of every collection you can see: gone from your vault.
-            _ if res.is_object() => self.update_raw("ciphers", id, None),
-            _ => bail!("the server's answer wasn't understood"),
+            _ => self.update_raw("ciphers", id, None),
         }
         Ok(())
     }
