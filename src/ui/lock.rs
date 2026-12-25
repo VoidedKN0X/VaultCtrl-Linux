@@ -422,13 +422,20 @@ fn pin_pad(len: usize, submit: Rc<dyn Fn(Zeroizing<String>)>) -> (gtk::Box, gtk:
     let pin: Rc<RefCell<Zeroizing<String>>> = Rc::new(RefCell::new(Zeroizing::new(String::new())));
     dots(&dots_box, 0, len);
     let keys_grid = gtk::Grid::builder().row_spacing(10).column_spacing(14).halign(gtk::Align::Center).build();
-    let ok = gtk::Button::builder().label(t("Unlock")).css_classes(["pill-button"]).halign(gtk::Align::Center).visible(false).build();
+    let ok = gtk::Button::builder().label(t("Unlock")).css_classes(["pill-button"]).halign(gtk::Align::Center).build();
+    // (Its room stays while it is hidden, so the keys stay where they are when it comes.)
+    let show_ok = |ok: &gtk::Button, on: bool| {
+        ok.set_sensitive(on);
+        ok.set_opacity(if on { 1.0 } else { 0.0 });
+        ok.update_state(&[gtk::accessible::State::Hidden(!on)]);
+    };
+    show_ok(&ok, false);
     let changed: Rc<dyn Fn()> = {
         let (pin, dots_box, ok, submit) = (pin.clone(), dots_box.clone(), ok.clone(), submit.clone());
         Rc::new(move || {
             let n = pin.borrow().len();
             dots(&dots_box, n, len);
-            ok.set_visible(n >= PIN_MIN && n != len);
+            show_ok(&ok, n >= PIN_MIN && n != len);
             if len > 0 && n == len {
                 let p = Zeroizing::new(pin.borrow().to_string());
                 submit(p);
