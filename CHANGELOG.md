@@ -4,6 +4,24 @@ What changed in each release of VaultCtrl for Linux, newest first. Every release
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.VaultCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.16 (2026-12-26)
+
+An empty answer from your server no longer costs you the vault on this phone. If the server suddenly says that your vault is empty, VaultCtrl keeps the items from the last sync aside and shows a line above the list. You can look at them, read only, or choose the server's vault. The copy goes by itself only when everything in it is back on the server.
+
+While that copy may be the last one, a timeout set to "Log out" locks instead and then asks for the master password. The same goes when the server doesn't accept your login any more, as after it was set up again. Logging out yourself says first what would be lost.
+
+Making the vault easier to open asks for your master password first: turning on "Unlock with PIN" or "Unlock with fingerprint", a longer timeout or "Never", "Lock" instead of "Log out" as the timeout action, and turning off "Lock when the phone locks". Whoever holds the phone with the vault open could otherwise arrange a lasting way in. A shorter timeout and turning the PIN off stay without a question. Whoever has the PIN or the fingerprint on already keeps it.
+
+After five wrong master passwords in these questions, or in the one for a protected item, the vault locks and only the master password opens it: the PIN, the fingerprint and "Never" don't, also not after closing and opening the app.
+
+"Log in again" now only shows when the server really refuses your login, not when it can't be reached.
+
+PIN and timeout from the version before go on working.
+
+Tried on a phone with a made-up vault and a stand-in server. Turning the fingerprint on with a real finger was not tried, only its question.
+
+Known: when the phone's keyring doesn't answer, the window can stand still for about 15 seconds after the start (seen in a test, once; it was twice in 1.0.15).
+
 ## v1.0.15 (2026-12-25)
 
 The keys of the PIN page stay in place while its text changes; at large text, taps could miss. New: short vibrations on tabs, switches and PIN keys, and a firmer one for a wrong PIN, in the same places as on Android. They follow the phone's own feedback setting. Fingerprint not tried.
