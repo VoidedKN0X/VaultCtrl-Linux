@@ -1,4 +1,6 @@
 {
+"Waiting for the keyring": "Warten auf den Schlüsselbund",
+"VaultCtrl seals its files with a key kept in the phone's keyring (gnome-keyring), and it hasn't answered yet.": "VaultCtrl versiegelt seine Dateien mit einem Schlüssel aus dem Schlüsselbund des Telefons (gnome-keyring), und der hat noch nicht geantwortet.",
 "(no name)": "(kein Name)",
 "(unreadable name)": "(unlesbarer Name)",
 "0: no limit": "0: keine Grenze",

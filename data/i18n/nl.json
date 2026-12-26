@@ -1,4 +1,6 @@
 {
+"Waiting for the keyring": "Wachten op de sleutelbos",
+"VaultCtrl seals its files with a key kept in the phone's keyring (gnome-keyring), and it hasn't answered yet.": "VaultCtrl verzegelt zijn bestanden met een sleutel uit de sleutelbos van de telefoon (gnome-keyring), en die heeft nog niet geantwoord.",
 "(no name)": "(geen naam)",
 "(unreadable name)": "(onleesbare naam)",
 "0: no limit": "0: geen limiet",

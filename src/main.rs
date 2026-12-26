@@ -33,7 +33,7 @@ mod rt;
 mod theme;
 mod ui;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
 use adw::prelude::*;
@@ -59,6 +59,11 @@ const RES: &str = "/com/vknxworks/VaultCtrl";
 thread_local! {
     /// What the command line asked for, done once the window exists.
     static START: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// The account is being opened (the keyring is asked).
+    static OPENING: Cell<bool> = const { Cell::new(false) };
+    /// A lock came meanwhile: the never-lock key opens nothing then.
+    static LOCK_WANTED: Cell<bool> = const { Cell::new(false) };
+    static LATER: RefCell<Vec<Box<dyn FnOnce()>>> = const { RefCell::new(vec![]) };
 }
 
 fn simple(app: &adw::Application, name: &str, f: impl Fn(&ui::window::Window) + 'static) {
@@ -71,22 +76,98 @@ fn simple(app: &adw::Application, name: &str, f: impl Fn(&ui::window::Window) + 
     app.add_action(&a);
 }
 
+/// What the account's files and the keyring gave: the session, and the never-lock key when that is on.
+struct Opened {
+    session: vaultcore::bw::session::Session,
+    key: Option<vaultcore::bw::crypto::SymKey>,
+}
+
+/// The files are sealed with a key from the keyring, and it may take its time to answer: not on the window's thread.
+/// None: the keyring can't be opened.
+fn open_account(never_lock: bool) -> Option<Opened> {
+    let account = data::store::load_account()?;
+    let session = vaultcore::bw::session::Session::resume(account, data::store::load_tokens(), data::store::load_cache(), Arc::new(data::store::Sealed::new()), &ui::window::device_name());
+    // The wrong tries the keyring remembers are asked for here too, so the lock screen has them.
+    let unlock = data::store::unlock_state();
+    Some(Opened { session, key: if never_lock { ui::lock::auto_key(&unlock) } else { None } })
+}
+
 /// The first screen: the vault (unlocked by the never-lock key), the lock screen, or the login.
 fn first_screen(win: &ui::window::Window) {
     if !data::store::has_account() {
         win.replace(&[ui::login::page(win)]);
+        ready();
         return;
     }
-    let Some(account) = data::store::load_account() else {
+    if OPENING.with(|o| o.replace(true)) {
+        return;
+    }
+    let never_lock = data::prefs::load().vault_timeout == -2;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(open_account(never_lock));
+    });
+    // Nearly always it answers at once: then nothing else shows first.
+    match rx.recv_timeout(std::time::Duration::from_millis(400)) {
+        Ok(o) => opened(win, o),
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => opened(win, None),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            win.replace(&[ui::lock::waiting_page()]);
+            let win = win.clone();
+            rt::spawn_local(async move {
+                let o = rt::run(async move { tokio::task::spawn_blocking(move || rx.recv().ok().flatten()).await.ok().flatten() }).await;
+                opened(&win, o);
+            });
+        }
+    }
+}
+
+fn opened(win: &ui::window::Window, o: Option<Opened>) {
+    OPENING.with(|x| x.set(false));
+    let lock = LOCK_WANTED.with(Cell::take);
+    let Some(o) = o else {
         win.replace(&[ui::lock::keyring_page(win)]);
+        ready();
         return;
     };
-    let session = vaultcore::bw::session::Session::resume(account, data::store::load_tokens(), data::store::load_cache(), Arc::new(data::store::Sealed::new()), &ui::window::device_name());
-    win.set_session(Some(Arc::new(session)));
-    if ui::lock::try_auto_unlock(win) {
+    // Logged out meanwhile: no session for an account that is gone.
+    if !data::store::has_account() {
+        win.replace(&[ui::login::page(win)]);
+        ready();
+        return;
+    }
+    let open = !lock && o.key.is_some_and(|k| o.session.unlock_with_key(k).is_ok());
+    win.set_session(Some(Arc::new(o.session)));
+    if open {
         win.show_vault();
+        ui::lock::opened_by_itself(win);
     } else {
         win.cover_with_lock();
+    }
+    ready();
+}
+
+/// True: the account is still being opened, and the lock screen comes after that, also with "Never".
+pub fn lock_when_opened() -> bool {
+    let opening = OPENING.with(Cell::get);
+    if opening {
+        LOCK_WANTED.with(|l| l.set(true));
+    }
+    opening
+}
+
+/// Runs `f` once the first screen is there (the keyring may still be asked).
+fn when_ready(f: impl FnOnce() + 'static) {
+    if OPENING.with(|o| o.get()) {
+        LATER.with(|l| l.borrow_mut().push(Box::new(f)));
+    } else {
+        f();
+    }
+}
+
+fn ready() {
+    for f in LATER.with(|l| l.take()) {
+        f();
     }
 }
 
@@ -109,7 +190,10 @@ fn startup(app: &adw::Application) {
     first_screen(&win);
     ui::lock::watch_phone_lock();
 
-    simple(app, "quick", ui::quick::open);
+    simple(app, "quick", |w| {
+        let w = w.clone();
+        when_ready(move || ui::quick::open(&w));
+    });
     simple(app, "generator", |w| {
         w.present();
         ui::lock::when_unlocked(w, "tab:generator");
@@ -119,7 +203,7 @@ fn startup(app: &adw::Application) {
         ui::lock::when_unlocked(w, "new:1");
     });
     simple(app, "lock", |w| {
-        if w.unlocked() {
+        if !lock_when_opened() && w.unlocked() {
             w.lock();
         }
     });
@@ -136,17 +220,17 @@ fn activate(_app: &adw::Application) {
     let Some(w) = ui::window::Window::current() else { return };
     match START.with(|s| s.borrow_mut().take()).as_deref() {
         Some("quick") => {
-            ui::quick::open(&w);
+            when_ready(move || ui::quick::open(&w));
             return;
         }
         Some("lock") => {
-            if w.unlocked() {
+            if !lock_when_opened() && w.unlocked() {
                 w.lock();
             }
             return;
         }
         Some("sync") => {
-            w.sync(false);
+            when_ready(move || w.sync(false));
             return;
         }
         Some(other) => {
@@ -155,7 +239,7 @@ fn activate(_app: &adw::Application) {
         }
         None => w.present(),
     }
-    ui::targets::run(&w);
+    when_ready(move || ui::targets::run(&w));
 }
 
 fn main() -> glib::ExitCode {

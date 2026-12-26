@@ -268,6 +268,7 @@ impl Window {
 
     /// Locks: the keys and the decrypted vault leave memory, the lock screen covers everything.
     pub fn lock(&self) {
+        crate::ui::lock::locked();
         self.close_dialogs();
         if let Some(s) = self.session() {
             s.lock();

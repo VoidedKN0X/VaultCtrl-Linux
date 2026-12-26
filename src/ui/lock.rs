@@ -32,6 +32,16 @@ thread_local! {
     static PENDING: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     /// A PIN is being checked (see unlock_pin).
     static PIN_CHECKING: Cell<bool> = const { Cell::new(false) };
+    /// How often the vault or the phone was locked: a finger from before that opens nothing.
+    static LOCKS: Cell<u32> = const { Cell::new(0) };
+}
+
+pub fn locked() {
+    LOCKS.with(|l| l.set(l.get().wrapping_add(1)));
+}
+
+fn locks() -> u32 {
+    LOCKS.with(Cell::get)
 }
 
 /// A trip away of at most this long that the app started itself (file picker, browser) doesn't lock.
@@ -143,6 +153,10 @@ pub fn watch_phone_lock() {
         if !prefs::load().lock_with_phone {
             return;
         }
+        locked();
+        if crate::lock_when_opened() {
+            return;
+        }
         if let Some(w) = Window::current() {
             if w.unlocked() {
                 if prefs::load().timeout_action == "logout" && prefs::load().vault_timeout == 0 {
@@ -174,6 +188,13 @@ pub fn run_pending(w: &Window) {
 
 thread_local! {
     static SHIELD: RefCell<Option<glib::SourceId>> = const { RefCell::new(None) };
+}
+
+/// The vault opened by itself while VaultCtrl wasn't in front: its overview picture shows nothing of it either.
+pub fn opened_by_itself(w: &Window) {
+    if !any_window_active() {
+        shield_later(w);
+    }
 }
 
 /// Away from VaultCtrl for a second: the window shows only the app's name, so the overview of open apps
@@ -215,18 +236,11 @@ fn session(w: &Window) -> Option<Arc<Session>> {
 }
 
 /// "Never" as timeout: the user key comes back from the keyring at start.
-pub fn try_auto_unlock(w: &Window) -> bool {
-    if prefs::load().vault_timeout != -2 {
-        return false;
+pub fn auto_key(u: &store::Unlock) -> Option<SymKey> {
+    if u.only_password() || u.auto_wrapped.is_empty() {
+        return None;
     }
-    let u = store::unlock_state();
-    if u.only_password() {
-        return false;
-    }
-    let (Some(s), false) = (session(w), u.auto_wrapped.is_empty()) else { return false };
-    let Some(bytes) = store::unwrap_with(keys::AUTO, &u.auto_wrapped) else { return false };
-    let Ok(k) = SymKey::from_bytes(&bytes) else { return false };
-    s.unlock_with_key(k).is_ok()
+    SymKey::from_bytes(&store::unwrap_with(keys::AUTO, &u.auto_wrapped)?).ok()
 }
 
 /// After any unlock: keep the helper copies of the key up to date.
@@ -359,6 +373,7 @@ pub fn unlock_pin(w: &Window, pin: Zeroizing<String>, done: impl Fn(Option<Strin
 
 pub async fn unlock_fingerprint(w: &Window) -> Result<(), String> {
     let Some(s) = session(w) else { return Err(String::new()) };
+    let at = locks();
     let u = store::unlock_state();
     if u.only_password() {
         return Err(only_password_text(&u).into());
@@ -373,7 +388,14 @@ pub async fn unlock_fingerprint(w: &Window) -> Result<(), String> {
     if !still(w, &s) {
         return Err(String::new());
     }
-    let key = store::unwrap_with(keys::BIOMETRIC, &u.bio_wrapped).and_then(|b| SymKey::from_bytes(&b).ok()).ok_or_else(|| t("Fingerprint unlock isn't set up any more.").to_string())?;
+    let wrapped = u.bio_wrapped.clone();
+    let key = rt::run(async move { tokio::task::spawn_blocking(move || store::unwrap_with(keys::BIOMETRIC, &wrapped)).await.ok().flatten() }).await;
+    // The keyring may have taken its time: what allowed this finger must still hold.
+    let now = store::unlock_state();
+    if !still(w, &s) || locks() != at || now.only_password() || now.bio_wrapped != u.bio_wrapped || w.unlocked() {
+        return Err(String::new());
+    }
+    let key = key.and_then(|b| SymKey::from_bytes(&b).ok()).ok_or_else(|| t("Fingerprint unlock isn't set up any more.").to_string())?;
     s.unlock_with_key(key).map_err(|e| crate::i18n::err(&e))?;
     unlocked(w, false);
     Ok(())
@@ -802,6 +824,22 @@ pub fn page(w: &Window) -> adw::NavigationPage {
     tv.add_top_bar(&hb);
     tv.set_content(Some(&sw));
     adw::NavigationPage::builder().title(t("Locked")).tag("lock").can_pop(false).child(&tv).build()
+}
+
+/// While the keyring hasn't answered. Said only after a moment: mostly it's there before you can read it.
+pub fn waiting_page() -> adw::NavigationPage {
+    let b = message_view("system-lock-screen-symbolic", t("Waiting for the keyring"), Some(t("VaultCtrl seals its files with a key kept in the phone's keyring (gnome-keyring), and it hasn't answered yet.")));
+    b.set_visible(false);
+    let weak = b.downgrade();
+    glib::timeout_add_local_once(std::time::Duration::from_millis(600), move || {
+        if let Some(b) = weak.upgrade() {
+            b.set_visible(true);
+        }
+    });
+    let tv = adw::ToolbarView::new();
+    tv.add_top_bar(&adw::HeaderBar::builder().show_title(false).build());
+    tv.set_content(Some(&b));
+    adw::NavigationPage::builder().title("VaultCtrl").can_pop(false).child(&tv).build()
 }
 
 /// The keyring couldn't be opened (VaultCtrl's files are sealed with a key kept there).

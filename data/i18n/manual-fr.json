@@ -1,4 +1,6 @@
 {
+"Waiting for the keyring": "En attente du trousseau",
+"VaultCtrl seals its files with a key kept in the phone's keyring (gnome-keyring), and it hasn't answered yet.": "VaultCtrl scelle ses fichiers avec une clé du trousseau du téléphone (gnome-keyring), qui n'a pas encore répondu.",
 "the server says this vault is empty, and the offline copy can't be read now": "selon le serveur, ce coffre est vide, et la copie hors ligne ne peut pas être lue pour l'instant",
 "Your server says this vault is empty": "Votre serveur indique que ce coffre est vide",
 "VaultCtrl still has the items from the last sync ({date}). If you didn't empty the vault yourself, the server may have lost its data.": "VaultCtrl a encore les éléments de la dernière synchronisation ({date}). Si vous n'avez pas vidé le coffre vous-même, le serveur a peut-être perdu ses données.",

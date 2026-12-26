@@ -17,7 +17,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -299,32 +299,157 @@ pub struct Unlock {
 /// The PIN-wrapped key while it lives only in memory ("ask for the master password after a restart").
 static MEMORY_PIN: Mutex<Option<String>> = Mutex::new(None);
 
-/// A count of wrong tries as the keyring remembers it (None: not asked yet, or the keyring didn't
-/// answer). The counts are kept there as well as in unlock.bin, so putting an older copy of that file
-/// back doesn't hand out five new tries.
+/// A count of wrong tries, kept in the keyring as well as in unlock.bin, so putting an older copy of that file
+/// back doesn't hand out five new tries. The keyring may answer late or not at all: its work goes on in the
+/// background then, and what this run counted meanwhile is written once it answers.
 struct Kept {
     /// The keyring item's kind.
     kind: &'static str,
-    count: Mutex<Option<u32>>,
-    /// The count while VaultCtrl runs: it holds when neither the file nor the keyring takes it (full storage).
-    here: AtomicU32,
+    /// Asks the keyring for the count (None: it has none) and writes it (a stand-in in the tests).
+    get: fn(&'static str) -> Result<Option<u32>, ()>,
+    put: fn(&'static str, u32) -> bool,
+    state: Mutex<Counted>,
+}
+
+#[derive(Default)]
+struct Counted {
+    /// What the keyring has (None: not known yet).
+    there: Option<u32>,
+    /// What this run counted last (None: nothing yet). It holds when neither the file nor the keyring takes it.
+    here: Option<u32>,
+    /// The right PIN or password was entered in this run: what the keyring still has from before says nothing any more.
+    right: bool,
+    /// The keyring is being asked or written.
+    asking: bool,
+    writing: bool,
     /// When the keyring last didn't answer: not asked again straight away, the window may be waiting.
-    silent: Mutex<Option<Instant>>,
+    silent: Option<Instant>,
+}
+
+impl Counted {
+    fn is_silent(&self) -> bool {
+        self.silent.is_some_and(|at| at.elapsed() < Duration::from_secs(30))
+    }
+    /// The keyring said what it has: a larger count than this run's holds, unless the right one was entered since.
+    fn known(&mut self, n: u32) {
+        self.silent = None;
+        if self.there.is_none() {
+            self.there = Some(n);
+            if !self.right {
+                self.here = self.here.map(|h| h.max(n));
+            }
+        }
+    }
+    fn holds(&self) -> u32 {
+        self.here.or(self.there).unwrap_or(0)
+    }
+    fn to_write(&self) -> bool {
+        self.here.is_some() && self.here != self.there
+    }
 }
 
 impl Kept {
     const fn new(kind: &'static str) -> Kept {
-        Kept { kind, count: Mutex::new(None), here: AtomicU32::new(0), silent: Mutex::new(None) }
+        Kept { kind, get: mark_get, put: mark_put, state: Mutex::new(Counted { there: None, here: None, right: false, asking: false, writing: false, silent: None }) }
     }
-    fn is_silent(&self) -> bool {
-        self.silent.lock().ok().and_then(|s| *s).is_some_and(|at| at.elapsed() < Duration::from_secs(30))
+    fn state(&self) -> std::sync::MutexGuard<'_, Counted> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
-    fn went_silent(&self) {
-        if let Ok(mut s) = self.silent.lock() {
-            *s = Some(Instant::now());
+
+    /// The count as the keyring and this run know it.
+    fn failures(&'static self) -> u32 {
+        self.settle();
+        self.state().holds()
+    }
+
+    /// A wrong try, or none any more.
+    fn remember(&'static self, n: u32) {
+        self.state().here = Some(n);
+        self.settle();
+    }
+
+    /// The right PIN or password was entered.
+    fn right(&self) {
+        let mut s = self.state();
+        s.right = true;
+        s.here = Some(0);
+    }
+
+    /// Asks the keyring if it wasn't asked yet, and writes until it has what this run counted last. The window waits
+    /// only a moment for it.
+    fn settle(&'static self) {
+        {
+            let mut s = self.state();
+            if s.asking || s.writing || s.is_silent() {
+                return; // (Who is at it sees the newest count itself.)
+            }
+            if s.there.is_none() {
+                s.asking = true;
+            } else if s.to_write() {
+                s.writing = true;
+            } else {
+                return;
+            }
+        }
+        if in_time(|| self.work()).is_none() {
+            let mut s = self.state();
+            if s.asking || s.writing {
+                s.silent = Some(Instant::now());
+            }
         }
     }
+
+    fn work(&self) {
+        if self.state().asking {
+            let r = (self.get)(self.kind);
+            let mut s = self.state();
+            s.asking = false;
+            match r {
+                Ok(n) => s.known(n.unwrap_or(0)),
+                // No answer: go by the file, and ask again next time.
+                Err(()) => return s.silent = Some(Instant::now()),
+            }
+            if !s.to_write() {
+                return;
+            }
+            s.writing = true;
+        }
+        loop {
+            let n = {
+                let mut s = self.state();
+                if !s.to_write() {
+                    s.writing = false;
+                    return;
+                }
+                s.holds()
+            };
+            let done = (self.put)(self.kind, n);
+            let mut s = self.state();
+            if !done {
+                s.writing = false;
+                s.silent = Some(Instant::now());
+                return;
+            }
+            s.silent = None;
+            s.there = Some(n);
+        }
+    }
+
+    /// The PIN was turned off, or the account left this phone: the keyring forgets the count.
+    fn forget(&self) {
+        let mut s = self.state();
+        *s = Counted { here: Some(0), right: true, writing: s.writing, ..Counted::default() };
+    }
 }
+
+fn mark_get(kind: &'static str) -> Result<Option<u32>, ()> {
+    keys::item_get(kind).map(|b| b.and_then(|b| serde_json::from_slice::<crate::data::guard::Mark>(&b).ok()).map(|m| m.failed))
+}
+
+fn mark_put(kind: &'static str, n: u32) -> bool {
+    keys::item_put(kind, serde_json::to_vec(&crate::data::guard::Mark { on: true, failed: n, wait_ms: 0 }).unwrap_or_default())
+}
+
 /// Wrong PINs; the kind is the same in every Ctrl app (application = the app id).
 static PINS: Kept = Kept::new("lock-mark");
 /// Wrong master passwords with the vault open.
@@ -335,61 +460,36 @@ fn keyring_mark_off() -> bool {
     cfg!(test) || keys::keys_in_files()
 }
 
-fn keyring_failures(kept: &Kept) -> u32 {
-    if keyring_mark_off() {
-        return 0;
-    }
-    if let Some(n) = kept.count.lock().ok().and_then(|g| *g) {
-        return n;
-    }
-    if kept.is_silent() {
-        return 0;
-    }
-    match keys::item_get(kept.kind) {
-        Ok(b) => {
-            let n = b.and_then(|b| serde_json::from_slice::<crate::data::guard::Mark>(&b).ok()).map(|m| m.failed).unwrap_or(0);
-            if let Ok(mut g) = kept.count.lock() {
-                *g = Some(n);
-            }
-            n
-        }
-        // No answer: go by the file, and ask again next time.
-        Err(()) => {
-            kept.went_silent();
-            0
-        }
-    }
+fn keyring_failures(kept: &'static Kept) -> u32 {
+    if keyring_mark_off() { kept.state().holds() } else { kept.failures() }
 }
 
-/// Which count holds: the largest of the file's, the keyring's and the one in memory.
-fn merged_failures(file: u32, keyring: u32, here: u32) -> u32 {
-    file.max(keyring).max(here)
+/// The keyring's work on a thread of its own. The window waits for it only a moment (None), and it goes on by itself then;
+/// any other thread waits to the end.
+fn in_time<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    if std::thread::current().name() != Some("main") {
+        return Some(work());
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(work());
+    });
+    rx.recv_timeout(Duration::from_millis(400)).ok()
 }
 
 /// The keyring's copy of a count follows the file's (a wrong try, a right one).
-fn remember_failures(kept: &Kept, n: u32) {
-    kept.here.store(n, Ordering::SeqCst);
-    if keyring_mark_off() || kept.is_silent() || kept.count.lock().ok().and_then(|g| *g) == Some(n) {
-        return;
-    }
-    if keys::item_put(kept.kind, serde_json::to_vec(&crate::data::guard::Mark { on: true, failed: n, wait_ms: 0 }).unwrap_or_default()) {
-        if let Ok(mut g) = kept.count.lock() {
-            *g = Some(n);
-        }
+fn remember_failures(kept: &'static Kept, n: u32) {
+    if keyring_mark_off() {
+        kept.state().here = Some(n);
     } else {
-        kept.went_silent();
+        kept.remember(n);
     }
 }
 
-/// The PIN was turned off, or the account left this phone: the keyring forgets the count.
 fn forget_failures(kept: &Kept) {
-    kept.here.store(0, Ordering::SeqCst);
-    if keyring_mark_off() {
-        return;
-    }
-    keys::item_delete(kept.kind);
-    if let Ok(mut g) = kept.count.lock() {
-        *g = Some(0);
+    kept.forget();
+    if !keyring_mark_off() {
+        keys::item_delete(kept.kind);
     }
 }
 
@@ -399,10 +499,11 @@ pub fn unlock_state() -> Unlock {
     let ask = kept.is_some();
     let mut u = kept.unwrap_or_default();
     u.instead_of_logout |= INSTEAD_OF_LOGOUT.load(Ordering::SeqCst);
+    // (The larger one: an older copy of the file put back undoes nothing, nor does a keyring that lost its item.)
     if u.pin_set {
-        u.pin_failures = merged_failures(u.pin_failures, keyring_failures(&PINS), PINS.here.load(Ordering::SeqCst));
+        u.pin_failures = u.pin_failures.max(keyring_failures(&PINS));
     }
-    u.password_failures = merged_failures(u.password_failures, if ask { keyring_failures(&PASSWORDS) } else { 0 }, PASSWORDS.here.load(Ordering::SeqCst));
+    u.password_failures = u.password_failures.max(if ask { keyring_failures(&PASSWORDS) } else { PASSWORDS.state().holds() });
     u
 }
 
@@ -448,6 +549,9 @@ pub fn set_pin_protected(wrapped: Option<String>, persistent: bool, length: usiz
     u.pin_protected = if persistent { wrapped.unwrap_or_default() } else { String::new() };
     u.pin_encrypted = pin_encrypted;
     u.pin_failures = 0;
+    if !off {
+        PINS.right(); // (a new PIN)
+    }
     let saved = save_unlock(&u);
     if saved && let Ok(mut m) = MEMORY_PIN.lock() {
         *m = in_memory;
@@ -514,6 +618,7 @@ pub fn uncount_password() {
 pub fn password_right() {
     INSTEAD_OF_LOGOUT.store(false, Ordering::SeqCst);
     let u = unlock_state();
+    PASSWORDS.right();
     if u.password_failures > 0 || u.instead_of_logout {
         update_unlock(|u| (u.password_failures, u.instead_of_logout) = (0, false));
     }
@@ -561,6 +666,7 @@ pub fn boot_id() -> String {
 
 /// The master password or PIN was just used: the fingerprint may be used for the next 72 hours.
 pub fn mark_secret_used() {
+    PINS.right();
     update_unlock(|u| {
         u.secret_used_at = boot_ms();
         u.secret_used_boot = boot_id();
@@ -587,16 +693,117 @@ pub fn unwrap_with(kind: &'static str, wrapped: &str) -> Option<zeroize::Zeroizi
 
 #[cfg(test)]
 mod tests {
+    /// A keyring that takes its time, or doesn't answer: one per test.
+    struct Slow {
+        has: Option<u32>,
+        ms: u64,
+        silent: bool,
+        writes: Vec<u32>,
+    }
+    static SLOW: std::sync::Mutex<std::collections::BTreeMap<&'static str, Slow>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+    fn slow<T>(kind: &'static str, f: impl FnOnce(&mut Slow) -> T) -> T {
+        f(SLOW.lock().unwrap().get_mut(kind).unwrap())
+    }
+    fn kept(kind: &'static str, has: Option<u32>, ms: u64) -> &'static super::Kept {
+        SLOW.lock().unwrap().insert(kind, Slow { has, ms, silent: false, writes: vec![] });
+        fn wait(kind: &'static str) -> bool {
+            let (ms, silent) = slow(kind, |s| (s.ms, s.silent));
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+            !silent
+        }
+        Box::leak(Box::new(super::Kept {
+            get: |k| if wait(k) { Ok(slow(k, |s| s.has)) } else { Err(()) },
+            put: |k, n| {
+                let ok = wait(k);
+                if ok {
+                    slow(k, |s| (s.has = Some(n), s.writes.push(n)));
+                }
+                ok
+            },
+            ..super::Kept::new(kind)
+        }))
+    }
+    /// As from the window: it goes on in the background.
+    fn from_the_window(f: impl FnOnce() + Send + 'static) -> std::thread::JoinHandle<()> {
+        let t = std::thread::spawn(f);
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        t
+    }
+
     #[test]
-    fn the_larger_wrong_pin_count_holds() {
-        // An older copy of unlock.bin put back (0) doesn't undo what the keyring counted (4).
-        assert_eq!(super::merged_failures(0, 4, 0), 4);
-        // A keyring that lost its item doesn't undo the file's count either.
-        assert_eq!(super::merged_failures(5, 0, 0), 5);
-        assert_eq!(super::merged_failures(2, 2, 2), 2);
-        // Neither could be written: the count in memory goes on.
-        assert_eq!(super::merged_failures(1, 1, 4), 4);
-        assert!(super::merged_failures(0, 5, 0) >= super::MAX_PIN_FAILURES);
+    fn a_wrong_and_a_right_one_during_one_slow_write_leave_none() {
+        let k = kept("wrong-right", Some(0), 0);
+        assert_eq!(k.failures(), 0);
+        slow("wrong-right", |s| s.ms = 200);
+        let t = from_the_window(|| k.remember(1));
+        k.right();
+        k.remember(0);
+        assert_eq!(k.failures(), 0);
+        t.join().unwrap();
+        assert_eq!((k.failures(), slow("wrong-right", |s| s.has)), (0, Some(0)));
+        assert_eq!(slow("wrong-right", |s| s.writes.clone()), [1, 0]);
+    }
+
+    #[test]
+    fn two_wrong_ones_during_one_slow_write_are_two() {
+        let k = kept("wrong-wrong", None, 0);
+        assert_eq!(k.failures(), 0);
+        slow("wrong-wrong", |s| s.ms = 200);
+        let t = from_the_window(|| k.remember(1));
+        k.remember(2);
+        t.join().unwrap();
+        assert_eq!((k.failures(), slow("wrong-wrong", |s| s.has)), (2, Some(2)));
+    }
+
+    #[test]
+    fn a_right_one_while_the_keyring_is_silent_holds_when_it_answers() {
+        let k = kept("silent-right", Some(2), 0);
+        slow("silent-right", |s| s.silent = true);
+        assert_eq!(k.failures(), 0);
+        k.remember(3);
+        k.right();
+        k.remember(0);
+        slow("silent-right", |s| s.silent = false);
+        assert_eq!(slow("silent-right", |s| s.has), Some(2));
+        k.state().silent = None; // (30 seconds later)
+        assert_eq!((k.failures(), slow("silent-right", |s| s.has)), (0, Some(0)));
+    }
+
+    /// Also when the keyring's count was known already and only the write of the right one was refused.
+    #[test]
+    fn a_refused_write_is_made_up_for() {
+        let k = kept("refused", Some(1), 0);
+        assert_eq!(k.failures(), 1);
+        slow("refused", |s| s.silent = true);
+        k.right();
+        k.remember(0);
+        assert_eq!(k.failures(), 0);
+        slow("refused", |s| s.silent = false);
+        k.state().silent = None;
+        assert_eq!((k.failures(), slow("refused", |s| s.has)), (0, Some(0)));
+    }
+
+    #[test]
+    fn a_fresh_run_takes_the_keyrings_count() {
+        // An older copy of unlock.bin put back (0) doesn't undo what the keyring counted (3).
+        let k = kept("fresh", Some(3), 0);
+        assert_eq!((k.failures(), slow("fresh", |s| s.writes.len())), (3, 0));
+        // Nor does a wrong one while it was silent, counted from that file's 0.
+        let k = kept("fresh-silent", Some(3), 0);
+        slow("fresh-silent", |s| s.silent = true);
+        assert_eq!(k.failures(), 0);
+        k.remember(1);
+        slow("fresh-silent", |s| s.silent = false);
+        k.state().silent = None;
+        assert_eq!((k.failures(), slow("fresh-silent", |s| s.has)), (3, Some(3)));
+    }
+
+    #[test]
+    fn nothing_of_a_pin_that_was_turned_off_counts_for_the_next() {
+        let k = kept("forget", Some(4), 0);
+        assert_eq!(k.failures(), 4);
+        k.forget();
+        assert_eq!((k.failures(), slow("forget", |s| s.has)), (0, Some(0)));
     }
 
     #[test]

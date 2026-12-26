@@ -1,4 +1,6 @@
 {
+"Waiting for the keyring": "En attente du trousseau",
+"VaultCtrl seals its files with a key kept in the phone's keyring (gnome-keyring), and it hasn't answered yet.": "VaultCtrl scelle ses fichiers avec une clé du trousseau du téléphone (gnome-keyring), qui n'a pas encore répondu.",
 "(no name)": "(sans nom)",
 "(unreadable name)": "(nom illisible)",
 "0: no limit": "0 : sans limite",
