@@ -275,6 +275,17 @@ impl Session {
         crypto::decrypt_user_key(&mk, &a.protected_key).map_err(|_| anyhow!("wrong master password"))
     }
 
+    /// Whether `password` is the master password (slow; any thread). Err: that couldn't be found out, which
+    /// says nothing about the password.
+    pub fn is_password(&self, password: &str) -> anyhow::Result<bool> {
+        let a = self.account();
+        if matches!(EncString::parse(&a.protected_key).map_err(|e| anyhow!("{e}"))?, EncString::Rsa { .. }) {
+            bail!("no key to check with");
+        }
+        let mk = a.kdf().derive(password.as_bytes(), a.salt().as_bytes()).map_err(|e| anyhow!("{e}"))?;
+        Ok(crypto::decrypt_user_key(&mk, &a.protected_key).is_ok())
+    }
+
     /// Unlocks with the master password (slow; call from a blocking task).
     pub fn unlock_with_password(&self, password: &str) -> anyhow::Result<()> {
         let user = self.check_password(password)?;
@@ -301,7 +312,8 @@ impl Session {
     }
 
     fn apply_sync(&self, v: Value) -> anyhow::Result<()> {
-        if field(&v, "ciphers").is_none() && field(&v, "profile").is_none() {
+        // (It goes over the vault saved on the phone: only a whole one.)
+        if !field(&v, "ciphers").is_some_and(|c| c.is_array()) || !field(&v, "profile").is_some_and(|p| p.is_object()) {
             bail!("the server's answer isn't a vault");
         }
         let profile = field(&v, "profile").cloned().unwrap_or(Value::Null);

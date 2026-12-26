@@ -571,5 +571,7 @@
 "{n} result": "{n} résultat",
 "{n} results": "{n} résultats",
 "{n} view": "{n} vue",
-"{n} views": "{n} vues"
+"{n} views": "{n} vues",
+"Enter your master password to change how VaultCtrl unlocks.": "Saisissez votre mot de passe principal pour modifier le déverrouillage de VaultCtrl.",
+"Too many wrong tries. Unlock with your master password.": "Trop d'essais incorrects. Déverrouillez avec votre mot de passe principal."
 }

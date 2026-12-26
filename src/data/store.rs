@@ -15,7 +15,8 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -153,7 +154,8 @@ pub fn forget_all() -> bool {
     }
     sync_dir();
     test_kill("erased");
-    forget_failures();
+    forget_failures(&PINS);
+    forget_failures(&PASSWORDS);
     keys::delete(keys::BIOMETRIC);
     keys::delete(keys::AUTO);
     // Without it, whatever the storage still holds of the old files can't be opened by anyone.
@@ -229,6 +231,8 @@ pub struct Unlock {
     pub pin_encrypted: String,
     pub pin_length: usize,
     pub pin_failures: u32,
+    /// Wrong master passwords in a row where the open vault asked for it ([only_password]).
+    pub password_failures: u32,
     /// The user key sealed with the fingerprint key.
     pub bio_wrapped: String,
     /// The fingers enrolled in fprintd when fingerprint unlock was turned on.
@@ -243,71 +247,109 @@ pub struct Unlock {
 /// The PIN-wrapped key while it lives only in memory ("ask for the master password after a restart").
 static MEMORY_PIN: Mutex<Option<String>> = Mutex::new(None);
 
-/// The wrong-PIN count as the keyring remembers it (None: not asked yet, or the keyring didn't
-/// answer). The count is kept there as well as in unlock.bin, so putting an older copy of that file
+/// A count of wrong tries as the keyring remembers it (None: not asked yet, or the keyring didn't
+/// answer). The counts are kept there as well as in unlock.bin, so putting an older copy of that file
 /// back doesn't hand out five new tries.
-static KEYRING_FAILURES: Mutex<Option<u32>> = Mutex::new(None);
-/// The keyring item's kind, the same in every Ctrl app (application = the app id).
-const LOCK_MARK: &str = "lock-mark";
+struct Kept {
+    /// The keyring item's kind.
+    kind: &'static str,
+    count: Mutex<Option<u32>>,
+    /// The count while VaultCtrl runs: it holds when neither the file nor the keyring takes it (full storage).
+    here: AtomicU32,
+    /// When the keyring last didn't answer: not asked again straight away, the window may be waiting.
+    silent: Mutex<Option<Instant>>,
+}
+
+impl Kept {
+    const fn new(kind: &'static str) -> Kept {
+        Kept { kind, count: Mutex::new(None), here: AtomicU32::new(0), silent: Mutex::new(None) }
+    }
+    fn is_silent(&self) -> bool {
+        self.silent.lock().ok().and_then(|s| *s).is_some_and(|at| at.elapsed() < Duration::from_secs(30))
+    }
+    fn went_silent(&self) {
+        if let Ok(mut s) = self.silent.lock() {
+            *s = Some(Instant::now());
+        }
+    }
+}
+/// Wrong PINs; the kind is the same in every Ctrl app (application = the app id).
+static PINS: Kept = Kept::new("lock-mark");
+/// Wrong master passwords with the vault open.
+static PASSWORDS: Kept = Kept::new("password-mark");
 
 /// Unit tests and test instances that keep their keys in files have no keyring to ask.
 fn keyring_mark_off() -> bool {
     cfg!(test) || keys::keys_in_files()
 }
 
-fn keyring_failures() -> u32 {
+fn keyring_failures(kept: &Kept) -> u32 {
     if keyring_mark_off() {
         return 0;
     }
-    if let Some(n) = KEYRING_FAILURES.lock().ok().and_then(|g| *g) {
+    if let Some(n) = kept.count.lock().ok().and_then(|g| *g) {
         return n;
     }
-    match keys::item_get(LOCK_MARK) {
+    if kept.is_silent() {
+        return 0;
+    }
+    match keys::item_get(kept.kind) {
         Ok(b) => {
             let n = b.and_then(|b| serde_json::from_slice::<crate::data::guard::Mark>(&b).ok()).map(|m| m.failed).unwrap_or(0);
-            if let Ok(mut g) = KEYRING_FAILURES.lock() {
+            if let Ok(mut g) = kept.count.lock() {
                 *g = Some(n);
             }
             n
         }
         // No answer: go by the file, and ask again next time.
-        Err(()) => 0,
-    }
-}
-
-/// Which wrong-PIN count holds: the larger of the file's and the keyring's.
-fn merged_failures(file: u32, keyring: u32) -> u32 {
-    file.max(keyring)
-}
-
-/// The keyring's copy of the wrong-PIN count follows the file's (a wrong PIN, a right one).
-fn remember_failures(n: u32) {
-    if keyring_mark_off() || KEYRING_FAILURES.lock().ok().and_then(|g| *g) == Some(n) {
-        return;
-    }
-    if keys::item_put(LOCK_MARK, serde_json::to_vec(&crate::data::guard::Mark { on: true, failed: n, wait_ms: 0 }).unwrap_or_default()) {
-        if let Ok(mut g) = KEYRING_FAILURES.lock() {
-            *g = Some(n);
+        Err(()) => {
+            kept.went_silent();
+            0
         }
     }
 }
 
+/// Which count holds: the largest of the file's, the keyring's and the one in memory.
+fn merged_failures(file: u32, keyring: u32, here: u32) -> u32 {
+    file.max(keyring).max(here)
+}
+
+/// The keyring's copy of a count follows the file's (a wrong try, a right one).
+fn remember_failures(kept: &Kept, n: u32) {
+    kept.here.store(n, Ordering::SeqCst);
+    if keyring_mark_off() || kept.is_silent() || kept.count.lock().ok().and_then(|g| *g) == Some(n) {
+        return;
+    }
+    if keys::item_put(kept.kind, serde_json::to_vec(&crate::data::guard::Mark { on: true, failed: n, wait_ms: 0 }).unwrap_or_default()) {
+        if let Ok(mut g) = kept.count.lock() {
+            *g = Some(n);
+        }
+    } else {
+        kept.went_silent();
+    }
+}
+
 /// The PIN was turned off, or the account left this phone: the keyring forgets the count.
-fn forget_failures() {
+fn forget_failures(kept: &Kept) {
+    kept.here.store(0, Ordering::SeqCst);
     if keyring_mark_off() {
         return;
     }
-    keys::item_delete(LOCK_MARK);
-    if let Ok(mut g) = KEYRING_FAILURES.lock() {
+    keys::item_delete(kept.kind);
+    if let Ok(mut g) = kept.count.lock() {
         *g = Some(0);
     }
 }
 
 pub fn unlock_state() -> Unlock {
-    let mut u: Unlock = load_sealed("unlock.bin").and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let kept: Option<Unlock> = load_sealed("unlock.bin").and_then(|b| serde_json::from_slice(&b).ok());
+    // Without the file (or the key to it) nothing but the master password opens the vault anyway.
+    let ask = kept.is_some();
+    let mut u = kept.unwrap_or_default();
     if u.pin_set {
-        u.pin_failures = merged_failures(u.pin_failures, keyring_failures());
+        u.pin_failures = merged_failures(u.pin_failures, keyring_failures(&PINS), PINS.here.load(Ordering::SeqCst));
     }
+    u.password_failures = merged_failures(u.password_failures, if ask { keyring_failures(&PASSWORDS) } else { 0 }, PASSWORDS.here.load(Ordering::SeqCst));
     u
 }
 
@@ -318,8 +360,9 @@ pub fn save_unlock(u: &Unlock) -> bool {
         not_saved();
     }
     if u.pin_set {
-        remember_failures(u.pin_failures);
+        remember_failures(&PINS, u.pin_failures);
     }
+    remember_failures(&PASSWORDS, u.password_failures);
     saved
 }
 
@@ -358,7 +401,7 @@ pub fn set_pin_protected(wrapped: Option<String>, persistent: bool, length: usiz
     }
     // (Only once the PIN is really off: else its wrong tries still count.)
     if off && saved {
-        forget_failures();
+        forget_failures(&PINS);
     }
     saved
 }
@@ -378,10 +421,38 @@ pub fn pin_persistent() -> bool {
 /// Whether the PIN can unlock now (set, and its key available: after a restart it may need the
 /// master password first).
 pub fn pin_available() -> bool {
-    pin_protected().is_some() && unlock_state().pin_failures < MAX_PIN_FAILURES
+    let u = unlock_state();
+    pin_protected().is_some() && u.pin_failures < MAX_PIN_FAILURES && !u.only_password()
 }
 
 pub const MAX_PIN_FAILURES: u32 = 5;
+pub const MAX_PASSWORD_FAILURES: u32 = 5;
+
+impl Unlock {
+    /// Too many wrong master passwords with the vault open: whoever did that knows the PIN at most, so
+    /// neither the PIN, the fingerprint nor "Never" opens the vault until the master password was right.
+    pub fn only_password(&self) -> bool {
+        self.password_failures >= MAX_PASSWORD_FAILURES
+    }
+}
+
+/// A master password is about to be checked in the open vault. Counted before, so that ending VaultCtrl
+/// during the check saves no try; [password_right] takes it back.
+pub fn count_password() {
+    update_unlock(|u| u.password_failures += 1);
+}
+
+/// It couldn't be checked after all: that was no wrong try.
+pub fn uncount_password() {
+    update_unlock(|u| u.password_failures = u.password_failures.saturating_sub(1));
+}
+
+/// The master password was right, wherever it was asked for.
+pub fn password_right() {
+    if unlock_state().password_failures > 0 {
+        update_unlock(|u| u.password_failures = 0);
+    }
+}
 
 /// Milliseconds since boot, counting suspend.
 pub fn boot_ms() -> i64 {
@@ -405,7 +476,7 @@ pub fn mark_secret_used() {
 pub fn fingerprint_allowed() -> bool {
     let u = unlock_state();
     let now = boot_ms();
-    !u.bio_wrapped.is_empty() && u.secret_used_at > 0 && u.secret_used_boot == boot_id() && now >= u.secret_used_at && now - u.secret_used_at < 72 * 3600 * 1000
+    !u.only_password() && !u.bio_wrapped.is_empty() && u.secret_used_at > 0 && u.secret_used_boot == boot_id() && now >= u.secret_used_at && now - u.secret_used_at < 72 * 3600 * 1000
 }
 
 pub fn wrap_with(kind: &'static str, user_key: &[u8]) -> Option<String> {
@@ -423,10 +494,27 @@ mod tests {
     #[test]
     fn the_larger_wrong_pin_count_holds() {
         // An older copy of unlock.bin put back (0) doesn't undo what the keyring counted (4).
-        assert_eq!(super::merged_failures(0, 4), 4);
+        assert_eq!(super::merged_failures(0, 4, 0), 4);
         // A keyring that lost its item doesn't undo the file's count either.
-        assert_eq!(super::merged_failures(5, 0), 5);
-        assert_eq!(super::merged_failures(2, 2), 2);
-        assert!(super::merged_failures(0, 5) >= super::MAX_PIN_FAILURES);
+        assert_eq!(super::merged_failures(5, 0, 0), 5);
+        assert_eq!(super::merged_failures(2, 2, 2), 2);
+        // Neither could be written: the count in memory goes on.
+        assert_eq!(super::merged_failures(1, 1, 4), 4);
+        assert!(super::merged_failures(0, 5, 0) >= super::MAX_PIN_FAILURES);
+    }
+
+    #[test]
+    fn after_five_wrong_master_passwords_only_that_opens() {
+        // From before there was a count: none.
+        let mut u: super::Unlock = serde_json::from_str(r#"{"pin_set": true, "pin_failures": 2}"#).unwrap();
+        assert_eq!((u.password_failures, u.only_password()), (0, false));
+        for n in 1..=5 {
+            u.password_failures += 1;
+            // The next start reads it from the file.
+            u = serde_json::from_slice(&serde_json::to_vec(&u).unwrap()).unwrap();
+            assert_eq!(u.only_password(), n == 5);
+        }
+        // Wrong PINs are counted on their own.
+        assert_eq!(u.pin_failures, 2);
     }
 }

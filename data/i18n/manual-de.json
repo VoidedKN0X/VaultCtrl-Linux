@@ -571,5 +571,7 @@
  "the server answered {status}": "der Server antwortete {status}",
  "the storage answered {status}": "der Speicher antwortete {status}",
  "no answer from the server, so it isn't sure whether this was done. Sync, then check": "keine Antwort vom Server, daher ist nicht sicher, ob das geklappt hat. Synchronisiere und sieh nach",
- "the server didn't get it. Try again": "es ist nicht beim Server angekommen. Versuch es noch einmal"
+ "the server didn't get it. Try again": "es ist nicht beim Server angekommen. Versuch es noch einmal",
+"Enter your master password to change how VaultCtrl unlocks.": "Gib dein Master-Passwort ein, um zu ändern, wie VaultCtrl entsperrt wird.",
+"Too many wrong tries. Unlock with your master password.": "Zu viele Fehlversuche. Entsperre mit deinem Master-Passwort."
 }

@@ -307,6 +307,22 @@ async fn edits_and_deletes() {
     assert_eq!((s.vault().unwrap().items.len(), sv.list("ciphers").len()), (0, 0));
 }
 
+/// What isn't a whole vault never goes over the saved one.
+#[tokio::test]
+async fn a_strange_sync_keeps_the_vault() {
+    let (sv, s) = start(&[Next::Fine]);
+    s.save_item(&login("Shop", "me", "one"), &[], &Draft::default()).await.unwrap();
+    let good = sv.vault.lock().unwrap().clone();
+    for odd in [json!({}), json!([]), Value::Null, json!({ "profile": good["profile"] }), json!({ "ciphers": good["ciphers"] }), json!({ "profile": {}, "ciphers": null }), json!({ "message": "Sign in" })] {
+        *sv.vault.lock().unwrap() = odd.clone();
+        assert!(s.sync().await.is_err(), "{odd}");
+        assert_eq!(s.vault().unwrap().items.len(), 1);
+    }
+    *sv.vault.lock().unwrap() = good;
+    s.sync().await.unwrap();
+    assert_eq!(s.vault().unwrap().items.len(), 1);
+}
+
 #[tokio::test]
 async fn collections() {
     let (sv, s) = start(&[Next::Fine, Next::Fine, Next::Fine, Next::NotDone, Next::DoneSilent]);
@@ -376,4 +392,20 @@ async fn no_connection_at_all_is_not_unsure() {
     let e = s.save_item(&login("Shop", "me", "one"), &[], &page).await.err().unwrap();
     assert!(!e.is::<Unsure>());
     assert!(page.names().is_empty());
+}
+
+#[test]
+fn a_password_that_cannot_be_checked_is_not_a_wrong_one() {
+    let user = SymKey::from_bytes(&[7u8; 64]).unwrap();
+    let kdf = Kdf::Pbkdf2 { iterations: 5000 };
+    let mk = kdf.derive(b"correct horse", b"alex@example.com").unwrap();
+    let account = |kdf, protected_key| Account { email: "alex@example.com".into(), salt: None, kdf: Some(kdf), protected_key, ..Default::default() };
+    let open = |a| Session::resume(a, Tokens::default(), json!({}), Arc::new(NoStore), "test");
+    let s = open(account(kdf.clone(), crypto::protect_user_key(&mk, &user)));
+    assert!(s.is_password("correct horse").unwrap());
+    assert!(!s.is_password("battery staple").unwrap());
+    // The key is missing, or the server's setting can't be used.
+    assert!(open(account(kdf, String::new())).is_password("correct horse").is_err());
+    let odd = Kdf::Argon2id { iterations: 3, memory: 0, parallelism: 4 };
+    assert!(open(account(odd, crypto::protect_user_key(&mk, &user))).is_password("correct horse").is_err());
 }

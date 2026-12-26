@@ -571,5 +571,7 @@
  "the server answered {status}": "de server antwoordde {status}",
  "the storage answered {status}": "de opslag antwoordde {status}",
  "no answer from the server, so it isn't sure whether this was done. Sync, then check": "geen antwoord van de server, dus het is niet zeker of dit gelukt is. Synchroniseer en kijk het na",
- "the server didn't get it. Try again": "het is niet op de server aangekomen. Probeer het opnieuw"
+ "the server didn't get it. Try again": "het is niet op de server aangekomen. Probeer het opnieuw",
+"Enter your master password to change how VaultCtrl unlocks.": "Vul je hoofdwachtwoord in om te wijzigen hoe VaultCtrl ontgrendelt.",
+"Too many wrong tries. Unlock with your master password.": "Te vaak fout. Ontgrendel met je hoofdwachtwoord."
 }

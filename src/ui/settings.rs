@@ -116,13 +116,17 @@ fn security_group(w: &Window, p: &prefs::Prefs) -> adw::PreferencesGroup {
             return;
         }
         if on {
-            let w3 = w2.clone();
-            ask_pin(&w2, move |ok| {
-                if ok {
-                    w3.toast(t("PIN unlock is on"));
-                }
-                w3.changed(Changed::Prefs);
-            });
+            let (w3, w4) = (w2.clone(), w2.clone());
+            let set = move || {
+                let w = w3.clone();
+                ask_pin(&w3, move |ok| {
+                    if ok {
+                        w.toast(t("PIN unlock is on"));
+                    }
+                    w.changed(Changed::Prefs);
+                });
+            };
+            lock_ui::confirm_owner(&w2, set, move || w4.changed(Changed::Prefs));
         } else {
             lock_ui::disable_pin();
             w2.changed(Changed::Prefs);
@@ -174,7 +178,11 @@ fn security_group(w: &Window, p: &prefs::Prefs) -> adw::PreferencesGroup {
     g.add(&bio);
     let opts: Vec<(String, String)> = [0i64, 60, 300, 900, 1800, 3600, 4 * 3600, -1, -2].iter().map(|s| (s.to_string(), lock_ui::timeout_label(*s))).collect();
     let w2 = w.clone();
-    g.add(&choice_row(w.widget(), t("Vault timeout"), Some("alarm-symbolic"), opts, &p.vault_timeout.to_string(), move |v| {
+    let w3 = w.clone();
+    let ask = move |v: &str, yes: Box<dyn Fn()>| {
+        if prefs::looser_timeout(v.parse().unwrap_or(900), prefs::load().vault_timeout) { lock_ui::confirm_owner(&w3, yes, || {}) } else { yes() }
+    };
+    g.add(&choice_row_asked(w.widget(), t("Vault timeout"), Some("alarm-symbolic"), opts, &p.vault_timeout.to_string(), ask, move |v| {
         let secs: i64 = v.parse().unwrap_or(900);
         prefs::update(|p| p.vault_timeout = secs);
         if secs == -2 {
@@ -192,13 +200,40 @@ fn security_group(w: &Window, p: &prefs::Prefs) -> adw::PreferencesGroup {
             store::update_unlock(|u| u.auto_wrapped.clear());
         }
     }));
-    g.add(&choice_row(w.widget(), t("Vault timeout action"), Some("system-shutdown-symbolic"), vec![("lock".into(), t("Lock").into()), ("logout".into(), t("Log out").into())], &p.timeout_action, |v| {
+    let w3 = w.clone();
+    let ask = move |v: &str, yes: Box<dyn Fn()>| {
+        if v == "lock" && prefs::load().timeout_action == "logout" { lock_ui::confirm_owner(&w3, yes, || {}) } else { yes() }
+    };
+    g.add(&choice_row_asked(w.widget(), t("Vault timeout action"), Some("system-shutdown-symbolic"), vec![("lock".into(), t("Lock").into()), ("logout".into(), t("Log out").into())], &p.timeout_action, ask, |v| {
         let v = v.to_string();
         prefs::update(|p| p.timeout_action = v.clone());
     }));
-    g.add(&switch_row(t("Lock when the phone locks"), None, Some("system-lock-screen-symbolic"), p.lock_with_phone, |on| {
-        prefs::update(|p| p.lock_with_phone = on);
-    }));
+    let w2 = w.clone();
+    let phone = switch_row(t("Lock when the phone locks"), None, Some("system-lock-screen-symbolic"), p.lock_with_phone, move |on| {
+        if on == prefs::load().lock_with_phone {
+            return;
+        }
+        if on {
+            prefs::update(|p| p.lock_with_phone = true);
+            return;
+        }
+        let w3 = w2.clone();
+        let off = || {
+            prefs::update(|p| p.lock_with_phone = false);
+        };
+        lock_ui::confirm_owner(&w2, off, move || w3.changed(Changed::Prefs));
+    });
+    {
+        let weak = phone.downgrade();
+        w.subscribe(&phone, move |c| {
+            let Some(r) = weak.upgrade() else { return false };
+            if *c == Changed::Prefs && r.is_active() != prefs::load().lock_with_phone {
+                r.set_active(prefs::load().lock_with_phone);
+            }
+            true
+        });
+    }
+    g.add(&phone);
     let clip_opts: Vec<(String, String)> = [(0u32, t("Never").to_string()), (10, "10 s".into()), (20, "20 s".into()), (30, "30 s".into()), (60, "1 min".into()), (120, "2 min".into()), (300, "5 min".into())].into_iter().map(|(k, v)| (k.to_string(), v)).collect();
     g.add(&choice_row(w.widget(), t("Clear clipboard"), Some("edit-paste-symbolic"), clip_opts, &p.clipboard_clear.to_string(), |v| {
         let n = v.parse().unwrap_or(30);

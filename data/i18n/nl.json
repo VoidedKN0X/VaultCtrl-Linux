@@ -571,5 +571,7 @@
 "{n} result": "{n} resultaat",
 "{n} results": "{n} resultaten",
 "{n} view": "{n} keer bekeken",
-"{n} views": "{n} keer bekeken"
+"{n} views": "{n} keer bekeken",
+"Enter your master password to change how VaultCtrl unlocks.": "Vul je hoofdwachtwoord in om te wijzigen hoe VaultCtrl ontgrendelt.",
+"Too many wrong tries. Unlock with your master password.": "Te vaak fout. Ontgrendel met je hoofdwachtwoord."
 }

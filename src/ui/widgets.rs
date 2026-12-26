@@ -213,6 +213,12 @@ pub fn switch_row(title: &str, subtitle: Option<&str>, icon: Option<&str>, activ
 
 /// A row that shows the current value; tapping it opens a list to pick another (GroupChoice).
 pub fn choice_row(parent: &impl IsA<gtk::Widget>, title: &str, icon: Option<&str>, options: Vec<(String, String)>, selected: &str, on: impl Fn(&str) + 'static) -> adw::ActionRow {
+    choice_row_asked(parent, title, icon, options, selected, |_, yes| yes(), on)
+}
+
+/// [choice_row] with a question first: `ask(value, yes)` calls `yes` when the value may be taken, else the
+/// row stays as it is.
+pub fn choice_row_asked(parent: &impl IsA<gtk::Widget>, title: &str, icon: Option<&str>, options: Vec<(String, String)>, selected: &str, ask: impl Fn(&str, Box<dyn Fn()>) + 'static, on: impl Fn(&str) + 'static) -> adw::ActionRow {
     let r = row(icon, title, None);
     let value = gtk::Label::builder().css_classes(["ctrl-meta"]).wrap(true).justify(gtk::Justification::Right).xalign(1.0).max_width_chars(14).build();
     let cur = options.iter().find(|o| o.0 == selected).map(|o| o.1.clone()).unwrap_or_default();
@@ -222,7 +228,7 @@ pub fn choice_row(parent: &impl IsA<gtk::Widget>, title: &str, icon: Option<&str
     r.add_suffix(&value);
     r.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
     r.set_activatable(true);
-    let on = std::rc::Rc::new(on);
+    let (ask, on) = (std::rc::Rc::new(ask), std::rc::Rc::new(on));
     let parent = parent.clone().upcast::<gtk::Widget>();
     let title = title.to_string();
     let selected = std::rc::Rc::new(std::cell::RefCell::new(selected.to_string()));
@@ -240,12 +246,16 @@ pub fn choice_row(parent: &impl IsA<gtk::Widget>, title: &str, icon: Option<&str
             let row = adw::ActionRow::builder().title(glib_escape(label)).build();
             crate::ui::widgets::activates(&row, &cb);
             row.add_prefix(&cb);
-            let (k, on, value, label, d2, sel) = (k.clone(), on.clone(), value.clone(), label.clone(), d.clone(), selected.clone());
+            let (k, ask, on, value, label, d2, sel) = (k.clone(), ask.clone(), on.clone(), value.clone(), label.clone(), d.clone(), selected.clone());
             cb.connect_toggled(move |cb| {
                 if cb.is_active() {
-                    value.set_label(&shown(&label));
-                    sel.replace(k.clone());
-                    on(&k);
+                    let (k2, on, value, label, sel) = (k.clone(), on.clone(), value.clone(), label.clone(), sel.clone());
+                    let yes = move || {
+                        value.set_label(&shown(&label));
+                        sel.replace(k2.clone());
+                        on(&k2);
+                    };
+                    ask(&k, Box::new(yes));
                     d2.close();
                 }
             });

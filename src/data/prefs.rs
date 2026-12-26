@@ -133,6 +133,20 @@ pub fn read_backup(json: &str) -> anyhow::Result<serde_json::Value> {
     Ok(s)
 }
 
+/// Longer is looser; "only when VaultCtrl restarts" and then "never" are the loosest.
+fn loose(timeout: i64) -> i64 {
+    match timeout {
+        -1 => i64::MAX - 1,
+        -2 => i64::MAX,
+        t => t,
+    }
+}
+
+/// Whether vault timeout `new` locks later than `cur` (then the master password is asked first).
+pub fn looser_timeout(new: i64, cur: i64) -> bool {
+    loose(new) > loose(cur)
+}
+
 /// A backup's settings on top of the current ones, as on Android: vault, generator and look are replaced;
 /// security only gets stricter, never looser. The remembered server and e-mail stay as they are.
 fn merge(file: &serde_json::Value, cur: &Prefs) -> Prefs {
@@ -144,16 +158,10 @@ fn merge(file: &serde_json::Value, cur: &Prefs) -> Prefs {
         }
     }
     let n: Prefs = serde_json::from_value(all).unwrap_or_else(|_| cur.clone());
-    // Longer is looser; "only when VaultCtrl restarts" and then "never" are the loosest.
-    let loose = |t: i64| match t {
-        -1 => i64::MAX - 1,
-        -2 => i64::MAX,
-        t => t,
-    };
     let clip = |c: u32| if c == 0 { u32::MAX } else { c };
     Prefs {
         theme: if ["system", "light", "dark", "black"].contains(&n.theme.as_str()) { n.theme } else { cur.theme.clone() },
-        vault_timeout: if n.vault_timeout >= -2 && loose(n.vault_timeout) < loose(cur.vault_timeout) { n.vault_timeout } else { cur.vault_timeout },
+        vault_timeout: if n.vault_timeout >= -2 && looser_timeout(cur.vault_timeout, n.vault_timeout) { n.vault_timeout } else { cur.vault_timeout },
         timeout_action: if n.timeout_action == "logout" { n.timeout_action } else { cur.timeout_action.clone() },
         lock_with_phone: cur.lock_with_phone || n.lock_with_phone,
         pin_needs_password_on_restart: cur.pin_needs_password_on_restart || n.pin_needs_password_on_restart,
@@ -227,6 +235,13 @@ mod tests {
         assert_eq!((p.vault_timeout, p.clipboard_clear), (-1, 300));
         // Fields the file doesn't have, and odd values, change nothing.
         assert_eq!(merge(&serde_json::json!({"theme": "pink", "vault_timeout": -9}), &cur), cur);
+    }
+
+    #[test]
+    fn a_later_lock_is_looser() {
+        for (new, cur, looser) in [(300, 60, true), (60, 300, false), (60, 60, false), (0, 60, false), (-1, 4 * 3600, true), (-2, -1, true), (-1, -2, false), (900, -1, false), (0, -2, false)] {
+            assert_eq!(looser_timeout(new, cur), looser, "{cur} to {new}");
+        }
     }
 
     #[test]

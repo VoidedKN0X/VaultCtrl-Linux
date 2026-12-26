@@ -15,7 +15,7 @@ use zeroize::Zeroizing;
 
 pub use crate::data::away::expect_return;
 use crate::data::{away, keys, prefs, store};
-use crate::i18n::t;
+use crate::i18n::{f, t};
 use crate::rt;
 use crate::ui::cover;
 use crate::ui::widgets::*;
@@ -185,6 +185,9 @@ pub fn try_auto_unlock(w: &Window) -> bool {
         return false;
     }
     let u = store::unlock_state();
+    if u.only_password() {
+        return false;
+    }
     let (Some(s), false) = (session(w), u.auto_wrapped.is_empty()) else { return false };
     let Some(bytes) = store::unwrap_with(keys::AUTO, &u.auto_wrapped) else { return false };
     let Ok(k) = SymKey::from_bytes(&bytes) else { return false };
@@ -236,6 +239,7 @@ fn unlocked(w: &Window, with_secret: bool) {
 
 /// Just logged in with the master password: open the vault and sync it.
 pub fn logged_in(w: &Window) {
+    store::password_right();
     unlocked(w, true);
     if !prefs::load().sync_on_unlock {
         w.sync(true);
@@ -250,6 +254,7 @@ pub fn unlock_password(w: &Window, password: Zeroizing<String>, done: impl Fn(Op
         let r = rt::run(async move { tokio::task::spawn_blocking(move || s.unlock_with_password(&password)).await }).await;
         match r {
             Ok(Ok(())) => {
+                store::password_right();
                 done(None);
                 unlocked(&w, true);
             }
@@ -268,7 +273,12 @@ pub fn unlock_pin(w: &Window, pin: Zeroizing<String>, done: impl Fn(Option<Strin
     if PIN_CHECKING.with(Cell::get) {
         return;
     }
-    if store::unlock_state().pin_failures >= store::MAX_PIN_FAILURES {
+    let u = store::unlock_state();
+    if u.only_password() {
+        done(Some(t("Too many wrong tries. Unlock with your master password.").into()));
+        return;
+    }
+    if u.pin_failures >= store::MAX_PIN_FAILURES {
         done(Some(t("Too many wrong PINs. Unlock with your master password.").into()));
         return;
     }
@@ -306,6 +316,9 @@ pub fn unlock_pin(w: &Window, pin: Zeroizing<String>, done: impl Fn(Option<Strin
 pub async fn unlock_fingerprint(w: &Window) -> Result<(), String> {
     let Some(s) = session(w) else { return Err(String::new()) };
     let u = store::unlock_state();
+    if u.only_password() {
+        return Err(t("Too many wrong tries. Unlock with your master password.").into());
+    }
     if fingers().await.as_deref() != Some(u.bio_fingers.as_str()) {
         disable_fingerprint();
         return Err(t("A fingerprint was added or removed. Unlock with your master password or PIN, then turn fingerprint unlock on again.").into());
@@ -659,7 +672,9 @@ pub fn unlock_view(w: &Window, compact: bool) -> gtk::Box {
             a.set_visible(true);
         });
     }
-    if !pin_ok && u.pin_set {
+    if u.only_password() {
+        set_msg(t("Too many wrong tries. Unlock with your master password."), false);
+    } else if !pin_ok && u.pin_set {
         set_msg(if u.pin_failures >= store::MAX_PIN_FAILURES { t("Too many wrong PINs. Unlock with your master password.") } else { t("Enter your master password once after VaultCtrl restarts; then the PIN works again.") }, false);
     }
     // The fingerprint.
@@ -697,7 +712,7 @@ pub fn unlock_view(w: &Window, compact: bool) -> gtk::Box {
             let a = a.clone();
             glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || a());
         });
-    } else if !u.bio_wrapped.is_empty() && !pin_ok {
+    } else if !u.bio_wrapped.is_empty() && !pin_ok && !u.only_password() {
         set_msg(t("Your master password is needed after the phone restarts and every 72 hours; then the fingerprint works again."), false);
     }
     let bottom = vbox(4);
@@ -754,7 +769,29 @@ pub fn keyring_page(w: &Window) -> adw::NavigationPage {
 /// Asks for the master password again before showing or copying an item's secrets ("Master password
 /// re-prompt"). `then` runs after the right password.
 pub fn reprompt(w: &Window, then: impl Fn() + 'static) {
-    let d = adw::AlertDialog::new(Some(t("Confirm it's you")), Some(t("This item is protected. Enter your master password to continue.")));
+    ask_password(w, t("This item is protected. Enter your master password to continue."), then, || {});
+}
+
+/// Asks for the master password before a setting makes the vault easier to open: with only the PIN, or a
+/// vault left open, nobody gets a lasting way in. `then` runs after the right password, `left` when it was
+/// left or the vault locked.
+pub fn confirm_owner(w: &Window, then: impl Fn() + 'static, left: impl Fn() + 'static) {
+    ask_password(w, t("Enter your master password to change how VaultCtrl unlocks."), then, left);
+}
+
+/// The question of both. Checked on the phone, so also offline. After 5 wrong ones in a row the vault locks,
+/// and only the master password opens it (store.rs).
+fn ask_password(w: &Window, body: &str, then: impl Fn() + 'static, left: impl Fn() + 'static) {
+    let d = adw::AlertDialog::new(Some(t("Confirm it's you")), Some(body));
+    let right = Rc::new(Cell::new(false));
+    {
+        let right = right.clone();
+        d.connect_closed(move |_| {
+            if !right.get() {
+                left();
+            }
+        });
+    }
     let entry = password_entry(t("Master password"));
     let err = label("", &["error-text", "caption"]);
     err.set_visible(false);
@@ -792,17 +829,34 @@ pub fn reprompt(w: &Window, then: impl Fn() + 'static) {
         err.set_css_classes(&["dim-label", "caption"]);
         err.set_visible(true);
         let p = Zeroizing::new(entry.text().to_string());
-        let (then, err, d2, w2) = (then.clone(), err.clone(), d2.clone(), w2.clone());
+        let (then, err, d2, w2, right) = (then.clone(), err.clone(), d2.clone(), w2.clone(), right.clone());
+        store::count_password();
         rt::spawn_local(async move {
-            let ok = rt::run(async move { tokio::task::spawn_blocking(move || s.check_password(&p).is_ok()).await.unwrap_or(false) }).await;
+            let ok = rt::run(async move { tokio::task::spawn_blocking(move || s.is_password(&p)).await.unwrap_or_else(|e| Err(e.into())) }).await;
+            // (Also when the question was left meanwhile.)
+            match ok {
+                Ok(true) => store::password_right(),
+                Ok(false) if store::unlock_state().only_password() => {
+                    if w2.unlocked() {
+                        w2.lock();
+                    }
+                    return;
+                }
+                Ok(false) => {}
+                Err(_) => store::uncount_password(),
+            }
             // Locked or cancelled while the password was checked: what was asked for isn't done any more.
             let Some(d) = d2.upgrade().filter(|d| w2.unlocked() && w2.widget().dialogs().iter::<adw::Dialog>().flatten().any(|o| &o == d.upcast_ref::<adw::Dialog>())) else { return };
-            if ok {
+            if matches!(ok, Ok(true)) {
+                right.set(true);
                 d.force_close();
                 then();
                 return;
             }
-            err.set_label(t("Wrong master password"));
+            err.set_label(&match ok {
+                Err(e) => f("Couldn't check: {error}", &[("error", &crate::i18n::err(&e))]),
+                Ok(_) => t("Wrong master password").to_string(),
+            });
             err.set_css_classes(&["error-text", "caption"]);
             go.set_sensitive(true);
             entry.set_sensitive(true);
