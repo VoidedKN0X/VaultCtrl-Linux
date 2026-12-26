@@ -153,16 +153,21 @@ fn security_group(w: &Window, p: &prefs::Prefs) -> adw::PreferencesGroup {
             lock_ui::disable_fingerprint();
             return;
         }
-        let w3 = w2.clone();
-        rt::spawn_local(async move {
-            match lock_ui::enable_fingerprint(&w3).await {
-                Ok(()) => w3.toast(t("Fingerprint unlock is on")),
-                Err(e) => {
-                    w3.toast(&e);
-                    w3.changed(Changed::Prefs);
+        // (A finger can be added with the phone's own PIN.)
+        let (w3, w4) = (w2.clone(), w2.clone());
+        let set = move || {
+            let w3 = w3.clone();
+            rt::spawn_local(async move {
+                match lock_ui::enable_fingerprint(&w3).await {
+                    Ok(()) => w3.toast(t("Fingerprint unlock is on")),
+                    Err(e) => {
+                        w3.toast(&e);
+                        w3.changed(Changed::Prefs);
+                    }
                 }
-            }
-        });
+            });
+        };
+        lock_ui::confirm_owner(&w2, set, move || w4.changed(Changed::Prefs));
     });
     {
         let weak = bio.downgrade();
