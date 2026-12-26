@@ -42,6 +42,9 @@ pub struct Account {
     pub premium: bool,
     /// Unix seconds of the last successful sync.
     pub last_sync: i64,
+    /// Since then the server didn't take this login, or had another account's vault: it may have been set up anew, and
+    /// what is on the phone may be the last copy.
+    pub refused: bool,
 }
 
 impl Account {
@@ -57,7 +60,46 @@ impl Account {
 pub trait Store: Send + Sync {
     fn save_account(&self, a: &Account);
     fn save_tokens(&self, t: &Tokens);
-    fn save_cache(&self, v: &Value);
+    /// False: it isn't on the disk.
+    fn save_cache(&self, v: &Value) -> bool;
+    /// There is a saved vault, readable or not.
+    fn has_cache(&self) -> bool;
+    fn load_copy(&self) -> SavedCopy;
+    /// False: it isn't on the disk.
+    fn save_copy(&self, c: &VaultCopy) -> bool;
+    /// False: it's still there.
+    fn drop_copy(&self) -> bool;
+}
+
+/// The vault as it was before the server said that it is empty, with the account's keys of then: a server that was set
+/// up anew, or a new master password, brings other ones, and this copy must still open with its own.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct VaultCopy {
+    pub account: Account,
+    pub vault: Value,
+}
+
+pub enum SavedCopy {
+    None,
+    Here(Box<VaultCopy>),
+    /// It's there and can't be opened now.
+    Shut,
+}
+
+fn rows<'a>(v: &'a Value, list: &str) -> &'a [Value] {
+    field(v, list).and_then(|l| l.as_array()).map_or(&[], |l| l.as_slice())
+}
+
+/// Everything of `copy` is on the server again: each item by its id, in the trash only if it was there already, not older
+/// than the copy's, and with as many attachments. A date that can't be read counts as older.
+fn all_back(copy: &Value, now: &Value) -> bool {
+    let there: HashMap<String, &Value> = rows(now, "ciphers").iter().filter_map(|c| Some((field_str(c, "id")?, c))).collect();
+    let date = |c: &Value| field_str(c, "revisionDate").and_then(|d| api::parse_iso(&d));
+    rows(copy, "ciphers").iter().all(|old| {
+        let Some(new) = field_str(old, "id").and_then(|i| there.get(&i).copied()) else { return false };
+        let (Some(was), Some(is)) = (date(old), date(new)) else { return false };
+        is >= was && (field_str(new, "deletedDate").is_none() || field_str(old, "deletedDate").is_some()) && rows(new, "attachments").len() >= rows(old, "attachments").len()
+    })
 }
 
 /// Waiting between the master password and the server's yes: what the next try needs.
@@ -268,29 +310,26 @@ impl Session {
         }
     }
 
-    /// The master key and the user key from the master password (slow; any thread).
-    pub fn check_password(&self, password: &str) -> anyhow::Result<SymKey> {
-        let a = self.account();
-        let mk = a.kdf().derive(password.as_bytes(), a.salt().as_bytes()).map_err(|e| anyhow!("{e}"))?;
-        crypto::decrypt_user_key(&mk, &a.protected_key).map_err(|_| anyhow!("wrong master password"))
-    }
-
     /// Whether `password` is the master password (slow; any thread). Err: that couldn't be found out, which
     /// says nothing about the password.
     pub fn is_password(&self, password: &str) -> anyhow::Result<bool> {
-        let a = self.account();
+        Ok(Self::key_from(&self.account(), password)?.is_some())
+    }
+
+    /// The user key of `a`; None: that isn't its master password.
+    fn key_from(a: &Account, password: &str) -> anyhow::Result<Option<SymKey>> {
         if matches!(EncString::parse(&a.protected_key).map_err(|e| anyhow!("{e}"))?, EncString::Rsa { .. }) {
             bail!("no key to check with");
         }
         let mk = a.kdf().derive(password.as_bytes(), a.salt().as_bytes()).map_err(|e| anyhow!("{e}"))?;
-        Ok(crypto::decrypt_user_key(&mk, &a.protected_key).is_ok())
+        Ok(crypto::decrypt_user_key(&mk, &a.protected_key).ok())
     }
 
-    /// Unlocks with the master password (slow; call from a blocking task).
-    pub fn unlock_with_password(&self, password: &str) -> anyhow::Result<()> {
-        let user = self.check_password(password)?;
-        self.set_user_key(user);
-        Ok(())
+    /// Unlocks with the master password (slow; call from a blocking task). False: that isn't it; Err as in
+    /// [Self::is_password].
+    pub fn unlock_with_password(&self, password: &str) -> anyhow::Result<bool> {
+        let user = Self::key_from(&self.account(), password)?;
+        Ok(user.map(|u| self.set_user_key(u)).is_some())
     }
 
     /// Unlocks with a user key unwrapped by a PIN or the fingerprint. The key must open the account's
@@ -307,8 +346,25 @@ impl Session {
     // ------------------------------------------------------------------------------- sync
 
     pub async fn sync(&self) -> anyhow::Result<()> {
-        let v = self.api.sync().await?;
-        self.apply_sync(v)
+        let r = match self.api.sync().await {
+            Ok(v) => self.apply_sync(v),
+            Err(e) => Err(e),
+        };
+        if r.as_ref().is_err_and(|e| e.is::<api::Refused>()) {
+            let a = self.account.lock().ok().filter(|a| !a.refused).map(|mut a| {
+                a.refused = true;
+                a.clone()
+            });
+            if let Some(a) = a {
+                self.store.save_account(&a);
+            }
+        }
+        r
+    }
+
+    /// Logging out may delete the last items there are ([Account::refused]).
+    pub fn may_be_last(&self) -> bool {
+        self.account().refused && self.raw.lock().is_ok_and(|r| !rows(&r, "ciphers").is_empty())
     }
 
     fn apply_sync(&self, v: Value) -> anyhow::Result<()> {
@@ -317,13 +373,20 @@ impl Session {
             bail!("the server's answer isn't a vault");
         }
         let profile = field(&v, "profile").cloned().unwrap_or(Value::Null);
+        let id = field_str(&profile, "id").unwrap_or_default();
+        let mine = self.account().user_id;
+        if id.is_empty() || (!mine.is_empty() && !id.eq_ignore_ascii_case(&mine)) {
+            return Err(api::Refused("the server's answer is another account's vault".into()).into());
+        }
+        self.keep_copy(&v)?;
         {
             let mut a = self.account.lock().map_err(|_| anyhow!("lock"))?;
             if let Some(e) = field_str(&profile, "email") {
                 a.email = e;
             }
             a.name = field_str(&profile, "name").unwrap_or_default();
-            a.user_id = field_str(&profile, "id").unwrap_or_default();
+            a.user_id = id;
+            a.refused = false;
             a.premium = field(&profile, "premium").and_then(|p| p.as_bool()).unwrap_or(false) || field(&profile, "premiumFromOrganization").and_then(|p| p.as_bool()).unwrap_or(false);
             if let Some(k) = field_str(&profile, "key") {
                 a.protected_key = k;
@@ -334,7 +397,10 @@ impl Session {
             a.last_sync = api::now();
             self.store.save_account(&a);
         }
-        self.store.save_cache(&v);
+        // (Only once the whole vault is on the disk again.)
+        if self.store.save_cache(&v) && matches!(self.store.load_copy(), SavedCopy::Here(c) if all_back(&c.vault, &v)) {
+            self.store.drop_copy();
+        }
         if let Ok(mut r) = self.raw.lock() {
             *r = v;
         }
@@ -344,15 +410,57 @@ impl Session {
         Ok(())
     }
 
+    /// The server says the vault is empty and the phone still has items: they are put aside first, for the server may
+    /// have lost its data. The copy goes by itself only once nothing in it can be lost any more ([all_back]).
+    fn keep_copy(&self, answer: &Value) -> anyhow::Result<()> {
+        let old = self.raw.lock().map(|r| r.clone()).map_err(|_| anyhow!("lock"))?;
+        if !rows(answer, "ciphers").is_empty() {
+            return Ok(());
+        }
+        // (Nothing is known of what is in it: it may open again later.)
+        if !old.is_object() && self.store.has_cache() {
+            bail!("the server says this vault is empty, and the offline copy can't be read now");
+        }
+        if rows(&old, "ciphers").is_empty() {
+            return Ok(());
+        }
+        match self.store.load_copy() {
+            // (Cut off right after putting it aside.)
+            SavedCopy::Here(c) if c.vault == old => Ok(()),
+            SavedCopy::None if self.store.save_copy(&VaultCopy { account: self.account(), vault: old }) => Ok(()),
+            SavedCopy::None => bail!("the server says this vault is empty, and a copy couldn't be saved"),
+            _ => bail!("the server says this vault is empty, and there is a saved copy already"),
+        }
+    }
+
+    /// The saved copy, decrypted, with the key in use now or the master `password` it had then (slow; any thread).
+    /// None: that doesn't open it.
+    pub fn copied_vault(&self, password: Option<&str>) -> anyhow::Result<Option<Vault>> {
+        let SavedCopy::Here(c) = self.store.load_copy() else { bail!("the saved copy can't be opened now") };
+        let user = match password {
+            Some(p) => Self::key_from(&c.account, p)?,
+            None => self.user_key().filter(|k| match c.account.private_key.as_deref() {
+                Some(pk) => crypto::dec_bytes(pk, k).is_ok(),
+                None => rows(&c.vault, "ciphers").iter().filter(|i| field_str(i, "organizationId").is_none()).filter_map(|i| field_str(i, "name")).any(|n| crypto::dec(&n, k).is_ok()),
+            }),
+        };
+        let Some(user) = user else { return Ok(None) };
+        let orgs = decrypt_org_keys(&c.vault, &user, c.account.private_key.as_deref());
+        Ok(Some(Self::vault_of(&c.vault, &c.account, &Keys { user, orgs })))
+    }
+
     /// Everything decrypted (CPU work: call from a blocking task for big vaults).
     pub fn vault(&self) -> anyhow::Result<Vault> {
         let keys = self.keys().ok_or_else(|| anyhow!("locked"))?;
         let raw = self.raw.lock().map(|r| r.clone()).unwrap_or(Value::Null);
-        let a = self.account();
+        Ok(Self::vault_of(&raw, &self.account(), &keys))
+    }
+
+    fn vault_of(raw: &Value, a: &Account, keys: &Keys) -> Vault {
         let mut v = Vault { email: a.email.clone(), name: a.name.clone(), premium: a.premium, ..Default::default() };
-        let arr = |k: &str| field(&raw, k).and_then(|x| x.as_array()).cloned().unwrap_or_default();
+        let arr = |k: &str| field(raw, k).and_then(|x| x.as_array()).cloned().unwrap_or_default();
         for c in arr("ciphers") {
-            v.items.push(model::decrypt_item(&c, &keys));
+            v.items.push(model::decrypt_item(&c, keys));
         }
         v.items.sort_by_key(|a| a.name.to_lowercase());
         for f in arr("folders") {
@@ -360,7 +468,7 @@ impl Session {
             v.folders.push(model::Folder { id: field_str(&f, "id").unwrap_or_default(), name });
         }
         v.folders.sort_by_key(|a| a.name.to_lowercase());
-        let profile = field(&raw, "profile").cloned().unwrap_or(Value::Null);
+        let profile = field(raw, "profile").cloned().unwrap_or(Value::Null);
         if let Some(list) = field(&profile, "organizations").and_then(|o| o.as_array()) {
             for o in list {
                 v.orgs.push(model::Organization { id: field_str(o, "id").unwrap_or_default(), name: field_str(o, "name").unwrap_or_default(), enabled: field(o, "enabled").and_then(|e| e.as_bool()).unwrap_or(true) });
@@ -382,7 +490,7 @@ impl Session {
             v.sends.push(model::decrypt_send(&s, &keys.user));
         }
         v.sends.sort_by_key(|a| a.name.to_lowercase());
-        Ok(v)
+        v
     }
 
     fn update_raw(&self, list: &str, id: &str, new: Option<Value>) {

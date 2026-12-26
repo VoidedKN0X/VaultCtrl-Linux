@@ -162,6 +162,16 @@ impl std::fmt::Display for Unsure {
 }
 impl std::error::Error for Unsure {}
 
+/// The server doesn't take this login, or has another account's vault: it may have been set up anew.
+#[derive(Debug)]
+pub struct Refused(pub String);
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for Refused {}
+
 /// What [e] says to you: the server's address may be wrong, or the server can't be reached.
 fn unreached(e: reqwest::Error) -> anyhow::Error {
     use std::error::Error;
@@ -320,6 +330,9 @@ impl Api {
         if field(&v, "SsoOrganizationIdentifier").is_some() {
             bail!("this account must sign in with SSO, which VaultCtrl doesn't support");
         }
+        if matches!(status.as_u16(), 400 | 401) {
+            return Err(Refused(msg).into());
+        }
         bail!("{msg}")
     }
 
@@ -398,7 +411,9 @@ impl Api {
                 Ok(())
             }
             Ok(_) => bail!("the server wants you to log in again"),
-            Err(e) => Err(e.context("your session ended: log in again")),
+            Err(e) if e.is::<Refused>() => Err(e.context("your session ended: log in again")),
+            // (Not reached, or a proxy's page: the login may still be good.)
+            Err(e) => Err(e),
         }
     }
 
@@ -454,7 +469,11 @@ impl Api {
             return Err(Unsure.into());
         }
         if !status.is_success() {
-            bail!("{}", v.ok().as_ref().and_then(error_message).unwrap_or_else(|| format!("the server answered {status}")));
+            let msg = v.ok().as_ref().and_then(error_message).unwrap_or_else(|| format!("the server answered {status}"));
+            if status == reqwest::StatusCode::UNAUTHORIZED {
+                return Err(Refused(msg).into());
+            }
+            bail!("{msg}");
         }
         v
     }

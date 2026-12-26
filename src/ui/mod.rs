@@ -8,6 +8,7 @@ pub mod soak;
 #[cfg(feature = "testhooks")]
 pub mod frametest;
 pub mod clip;
+pub mod copy;
 pub mod edit;
 pub mod folders;
 pub mod generator;

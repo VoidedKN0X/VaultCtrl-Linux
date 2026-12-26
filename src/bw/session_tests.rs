@@ -7,6 +7,8 @@ use std::io::{Read, Write};
 /// What happens to the next request that changes something (GETs always work, unless `down`).
 #[derive(Clone, Copy, PartialEq)]
 enum Next {
+    /// The server doesn't know this login.
+    Unknown,
     Fine,
     /// Done, but the answer never comes.
     DoneSilent,
@@ -40,7 +42,8 @@ impl Server {
         let parts: Vec<&str> = path.trim_start_matches("/api/").split('/').collect();
         let list = parts[0].to_string();
         let new_id = || format!("id-{}", self.ids.fetch_add(1, std::sync::atomic::Ordering::SeqCst));
-        let rows = v[&list].as_array_mut().unwrap();
+        // (A new login: none of its lists.)
+        let Some(rows) = v[&list].as_array_mut() else { return Value::Null };
         let at = |rows: &Vec<Value>, id: &str| rows.iter().position(|c| c["id"] == id);
         match (method, &parts[1..]) {
             ("POST", []) => {
@@ -139,6 +142,7 @@ impl Server {
         match next {
             Next::Fine => say("200 OK", &if answer.is_null() { String::new() } else { answer.to_string() }),
             Next::Done502 => say("502 Bad Gateway", "<html>"),
+            Next::Unknown => say("400 Bad Request", "{\"error\":\"invalid_grant\"}"),
             Next::Page => say("200 OK", "<!DOCTYPE html>Sign in"),
             Next::DoneEmpty => say("200 OK", ""),
             Next::DoneOdd => say("200 OK", "{\"ok\":true}"),
@@ -151,7 +155,21 @@ struct NoStore;
 impl Store for NoStore {
     fn save_account(&self, _: &Account) {}
     fn save_tokens(&self, _: &Tokens) {}
-    fn save_cache(&self, _: &Value) {}
+    fn save_cache(&self, _: &Value) -> bool {
+        true
+    }
+    fn has_cache(&self) -> bool {
+        true
+    }
+    fn load_copy(&self) -> SavedCopy {
+        SavedCopy::None
+    }
+    fn save_copy(&self, _: &VaultCopy) -> bool {
+        true
+    }
+    fn drop_copy(&self) -> bool {
+        true
+    }
 }
 
 fn start(plan: &[Next]) -> (Arc<Server>, Session) {
@@ -408,4 +426,183 @@ fn a_password_that_cannot_be_checked_is_not_a_wrong_one() {
     assert!(open(account(kdf, String::new())).is_password("correct horse").is_err());
     let odd = Kdf::Argon2id { iterations: 3, memory: 0, parallelism: 4 };
     assert!(open(account(odd, crypto::protect_user_key(&mk, &user))).is_password("correct horse").is_err());
+}
+
+#[derive(Default)]
+struct Disk {
+    cache: Mutex<Value>,
+    copy: Mutex<Option<VaultCopy>>,
+    copy_full: std::sync::atomic::AtomicBool,
+    cache_full: std::sync::atomic::AtomicBool,
+}
+impl Store for Disk {
+    fn save_account(&self, _: &Account) {}
+    fn save_tokens(&self, _: &Tokens) {}
+    fn save_cache(&self, v: &Value) -> bool {
+        let ok = !self.cache_full.load(std::sync::atomic::Ordering::SeqCst);
+        if ok {
+            *self.cache.lock().unwrap() = v.clone();
+        }
+        ok
+    }
+    fn has_cache(&self) -> bool {
+        !self.cache.lock().unwrap().is_null()
+    }
+    fn load_copy(&self) -> SavedCopy {
+        self.copy.lock().unwrap().clone().map_or(SavedCopy::None, |c| SavedCopy::Here(Box::new(c)))
+    }
+    fn save_copy(&self, c: &VaultCopy) -> bool {
+        let ok = !self.copy_full.load(std::sync::atomic::Ordering::SeqCst);
+        if ok {
+            *self.copy.lock().unwrap() = Some(c.clone());
+        }
+        ok
+    }
+    fn drop_copy(&self) -> bool {
+        *self.copy.lock().unwrap() = None;
+        true
+    }
+}
+
+/// An account with a real key; the same key and password open what it made.
+fn owner(disk: &Arc<Disk>, password: &str, key: u8) -> Session {
+    let user = SymKey::from_bytes(&[key; 64]).unwrap();
+    let kdf = Kdf::Pbkdf2 { iterations: 5000 };
+    let mk = kdf.derive(password.as_bytes(), b"alex@example.com").unwrap();
+    let a = Account { email: "alex@example.com".into(), user_id: "u".into(), kdf: Some(kdf), protected_key: crypto::protect_user_key(&mk, &user), last_sync: 5, ..Default::default() };
+    let s = Session::resume(a, Tokens::default(), disk.cache.lock().unwrap().clone(), disk.clone(), "test");
+    s.set_user_key(user);
+    s
+}
+
+fn vault_with(s: &Session, items: &[(&str, &str)]) -> Value {
+    let k = s.user_key().unwrap();
+    let items: Vec<Value> = items.iter().map(|(id, date)| json!({ "id": id, "type": 1, "name": crypto::enc(id, &k), "login": {}, "revisionDate": date })).collect();
+    json!({ "profile": { "id": "u" }, "ciphers": items, "folders": [{ "id": "f", "name": crypto::enc("Work", &k) }], "collections": [], "sends": [] })
+}
+
+#[test]
+fn an_empty_vault_from_the_server_never_costs_the_copy() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let disk = Arc::new(Disk::default());
+    let s = owner(&disk, "correct horse", 7);
+    let day = "2026-12-20T10:00:00Z";
+    let full = vault_with(&s, &[("one", day), ("two", day)]);
+    let none = vault_with(&s, &[]);
+    let names = |v: Vault| v.items.iter().map(|i| i.name.clone()).collect::<Vec<_>>();
+    // An account's first sync, or one that stays empty, puts nothing aside; another account's vault is refused.
+    s.apply_sync(none.clone()).unwrap();
+    s.apply_sync(full.clone()).unwrap();
+    assert!(disk.copy.lock().unwrap().is_none());
+    let mut other = full.clone();
+    other["profile"]["id"] = json!("someone");
+    assert!(s.apply_sync(other).err().unwrap().is::<api::Refused>());
+    // No room for the copy: nothing changes.
+    disk.copy_full.store(true, SeqCst);
+    assert!(s.apply_sync(none.clone()).is_err());
+    assert_eq!((disk.cache.lock().unwrap().clone(), s.vault().unwrap().items.len()), (full.clone(), 2));
+    disk.copy_full.store(false, SeqCst);
+    s.apply_sync(none.clone()).unwrap();
+    assert!(s.vault().unwrap().items.is_empty());
+    let copy = s.copied_vault(None).unwrap().unwrap();
+    assert_eq!((copy.folders[0].name.clone(), names(copy)), ("Work".to_string(), vec!["one".to_string(), "two".to_string()]));
+    // Empty again, then one item, also after a restart: it stays. Empty once more: never over the first copy.
+    s.apply_sync(none.clone()).unwrap();
+    let one = vault_with(&s, &[("new", day)]);
+    s.apply_sync(one.clone()).unwrap();
+    let s = owner(&disk, "correct horse", 7);
+    assert!(s.apply_sync(none.clone()).is_err());
+    assert_eq!((disk.cache.lock().unwrap().clone(), names(s.copied_vault(None).unwrap().unwrap()).len()), (one, 2));
+    // Everything back: only when that's on the disk.
+    disk.cache_full.store(true, SeqCst);
+    s.apply_sync(full.clone()).unwrap();
+    assert!(disk.copy.lock().unwrap().is_some());
+    disk.cache_full.store(false, SeqCst);
+    s.apply_sync(full.clone()).unwrap();
+    assert!(disk.copy.lock().unwrap().is_none());
+    // Cut off right after putting it aside: it goes on.
+    *disk.copy.lock().unwrap() = Some(VaultCopy { account: s.account(), vault: full });
+    s.apply_sync(none).unwrap();
+    assert!(s.vault().unwrap().items.is_empty() && disk.copy.lock().unwrap().is_some());
+}
+
+#[test]
+fn the_copy_opens_with_the_master_password_of_then() {
+    let disk = Arc::new(Disk::default());
+    let s = owner(&disk, "correct horse", 7);
+    s.apply_sync(vault_with(&s, &[("one", "2026-12-20T10:00:00Z")])).unwrap();
+    s.apply_sync(vault_with(&s, &[])).unwrap();
+    let new = owner(&disk, "another password", 9);
+    assert!(new.copied_vault(None).unwrap().is_none());
+    assert!(new.copied_vault(Some("another password")).unwrap().is_none());
+    assert_eq!(new.copied_vault(Some("correct horse")).unwrap().unwrap().items[0].name, "one");
+}
+
+#[test]
+fn the_copy_only_goes_when_nothing_in_it_can_be_lost() {
+    let item = |id: &str, date: &str, deleted: bool, files: usize| json!({ "id": id, "revisionDate": date, "deletedDate": if deleted { json!(date) } else { Value::Null }, "attachments": vec![json!({ "id": "f" }); files] });
+    let vault = |l: Vec<Value>| json!({ "ciphers": l });
+    let (old, new) = ("2026-12-01T10:00:00.000Z", "2026-12-20T10:00:00.000Z");
+    let copy = vault(vec![item("a", new, false, 2), item("b", old, true, 0)]);
+    let back = |l| all_back(&copy, &vault(l));
+    assert!(back(vec![item("b", old, true, 0), item("a", new, false, 2), item("c", old, false, 0)]));
+    assert!(back(vec![item("a", new, false, 3), item("b", new, false, 0)]));
+    assert!(!back(vec![item("a", new, false, 2)]));
+    // From an older backup, in the trash, without a file, without a date.
+    assert!(!back(vec![item("a", old, false, 2), item("b", old, true, 0)]));
+    assert!(!back(vec![item("a", new, true, 2), item("b", old, true, 0)]));
+    assert!(!back(vec![item("a", new, false, 1), item("b", old, true, 0)]));
+    assert!(!back(vec![item("a", "", false, 2), item("b", old, true, 0)]));
+}
+
+/// A server that was set up anew: the items on the phone may be the last ones, until a sync works again.
+#[tokio::test]
+async fn a_login_the_server_does_not_take_is_kept_in_mind() {
+    let (sv, s) = start(&[Next::Fine]);
+    s.sync().await.unwrap();
+    s.save_item(&login("Shop", "me", "one"), &[], &Draft::default()).await.unwrap();
+    offline(&sv, true);
+    assert!(s.sync().await.is_err());
+    assert!(!s.may_be_last());
+    offline(&sv, false);
+    sv.vault.lock().unwrap()["profile"]["id"] = json!("someone");
+    assert!(s.sync().await.is_err());
+    assert_eq!((s.may_be_last(), s.vault().unwrap().items.len()), (true, 1));
+    sv.vault.lock().unwrap()["profile"]["id"] = json!("u");
+    s.sync().await.unwrap();
+    assert!(!s.may_be_last());
+    // The login has to be renewed: no answer, a proxy's error or page isn't the end of it, "unknown" is.
+    s.api.set_tokens(Tokens { access: "made-up".into(), refresh: "made-up".into(), expires: 0 });
+    for (next, ended) in [(Next::NotDone, false), (Next::Done502, false), (Next::Page, false), (Next::Unknown, true)] {
+        sv.plan.lock().unwrap().push_back(next);
+        let e = s.sync().await.err().unwrap();
+        assert_eq!((format!("{e:#}").contains("log in again"), s.may_be_last()), (ended, ended), "{e:#}");
+    }
+    assert_eq!(s.vault().unwrap().items.len(), 1);
+}
+
+/// There is an offline copy that couldn't be read: an empty answer doesn't go over it, a vault with items does.
+#[test]
+fn an_unread_offline_copy_is_not_replaced_by_nothing() {
+    let disk = Arc::new(Disk::default());
+    let first = owner(&disk, "correct horse", 7);
+    let full = vault_with(&first, &[("one", "2026-12-20T10:00:00Z")]);
+    first.apply_sync(full.clone()).unwrap();
+    // (A start that got nothing from the file.)
+    let s = Session::resume(first.account(), Tokens::default(), Value::Null, disk.clone(), "test");
+    s.set_user_key(first.user_key().unwrap());
+    assert!(s.apply_sync(vault_with(&s, &[])).is_err());
+    assert_eq!((disk.cache.lock().unwrap().clone(), disk.copy.lock().unwrap().is_none()), (full.clone(), true));
+    s.apply_sync(full).unwrap();
+    assert_eq!(s.vault().unwrap().items.len(), 1);
+}
+
+/// account.bin as 1.0.16 wrote it: it opens, with everything in it.
+#[test]
+fn an_account_from_before_the_mark_opens() {
+    let old = r#"{"region":"self","base":"https://vault.example.com","urls":{"api":"https://vault.example.com/api","identity":"https://vault.example.com/identity","vault":"https://vault.example.com","icons":"https://vault.example.com/icons","send":"https://vault.example.com/#/send/"},"email":"alex@example.com","name":"Alex","user_id":"u","kdf":{"Argon2id":{"iterations":3,"memory":64,"parallelism":4}},"salt":null,"protected_key":"2.a|b|c","private_key":"2.d|e|f","device_id":"dev","premium":true,"last_sync":1766700000}"#;
+    let a: Account = serde_json::from_str(old).unwrap();
+    assert!(!a.refused);
+    // Nothing else in the file has changed since.
+    assert_eq!(serde_json::to_string(&a).unwrap().replace(r#","refused":false"#, ""), old);
 }

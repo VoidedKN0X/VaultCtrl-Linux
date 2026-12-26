@@ -12,14 +12,28 @@ use std::sync::Arc;
 use serde_json::Value;
 use vaultcore::bw::api::{Login, Tokens};
 use vaultcore::bw::model::{self, Item};
-use vaultcore::bw::session::{self, Account, Pending, Session, Store};
+use vaultcore::bw::session::{self, Account, Pending, SavedCopy, Session, Store, VaultCopy};
 use zeroize::Zeroizing;
 
 struct Mem;
 impl Store for Mem {
     fn save_account(&self, _: &Account) {}
     fn save_tokens(&self, _: &Tokens) {}
-    fn save_cache(&self, _: &Value) {}
+    fn save_cache(&self, _: &Value) -> bool {
+        true
+    }
+    fn has_cache(&self) -> bool {
+        false
+    }
+    fn load_copy(&self) -> SavedCopy {
+        SavedCopy::None
+    }
+    fn save_copy(&self, _: &VaultCopy) -> bool {
+        false
+    }
+    fn drop_copy(&self) -> bool {
+        true
+    }
 }
 
 fn env(k: &str) -> Option<String> {

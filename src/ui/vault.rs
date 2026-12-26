@@ -16,7 +16,7 @@ use crate::rt;
 use crate::ui::clip;
 use crate::ui::widgets::*;
 use crate::ui::window::{Changed, Window};
-use vaultcore::bw::model::{self, Item};
+use vaultcore::bw::model::{self, Item, Vault};
 use vaultcore::bw::totp::{self, Totp};
 
 pub fn kind_name(kind: u8) -> &'static str {
@@ -197,6 +197,11 @@ pub fn launchable(uri: &str) -> String {
 
 /// One item in a list: tile, name, subtitle, the copy button.
 pub fn item_row(w: &Window, it: &Item) -> adw::ActionRow {
+    row_of(w, it, None)
+}
+
+/// `copy`: the saved copy it is in (ui/copy.rs).
+fn row_of(w: &Window, it: &Item, copy: Option<&Rc<Vault>>) -> adw::ActionRow {
     let r = adw::ActionRow::builder().title(glib_escape(if it.name.is_empty() { t("(no name)") } else { &it.name })).activatable(true).build();
     r.set_title_lines(1);
     r.set_subtitle_lines(1);
@@ -216,25 +221,28 @@ pub fn item_row(w: &Window, it: &Item) -> adw::ActionRow {
         marks.append(&icon("dialog-warning-symbolic", 14, &["warning"]));
     }
     r.add_suffix(&marks);
-    if it.deleted.is_none() {
+    if it.deleted.is_none() && copy.is_none() {
         let copy = gtk::Button::builder().icon_name("edit-copy-symbolic").tooltip_text(t("Copy")).css_classes(["flat", "circular"]).valign(gtk::Align::Center).build();
         let (w2, it2) = (w.clone(), it.clone());
         copy.connect_clicked(move |b| copy_menu(&w2, &it2, b));
         r.add_suffix(&copy);
     }
-    let (w2, id) = (w.clone(), it.id.clone());
-    r.connect_activated(move |_| crate::ui::item::open(&w2, &id));
+    let (w2, id, copy) = (w.clone(), it.id.clone(), copy.cloned());
+    r.connect_activated(move |_| match &copy {
+        Some(v) => crate::ui::item::open_copied(&w2, v, &id),
+        None => crate::ui::item::open(&w2, &id),
+    });
     r
 }
 
 const MAX_SHOWN: usize = 300;
 
 /// Rows for `items` in a card; a note when there are more than shown.
-fn item_list(w: &Window, items: &[&Item]) -> gtk::Box {
+pub fn item_list(w: &Window, items: &[&Item], copy: Option<&Rc<Vault>>) -> gtk::Box {
     let b = vbox(8);
     let lb = list();
     for it in items.iter().take(MAX_SHOWN) {
-        lb.append(&item_row(w, it));
+        lb.append(&row_of(w, it, copy));
     }
     b.append(&lb);
     if items.len() > MAX_SHOWN {
@@ -291,7 +299,7 @@ pub fn list_page(w: &Window, title: &str, filter: Filter) -> adw::NavigationPage
             if filter == Filter::Trash {
                 holder.append(&label(t("Items in the trash are deleted for good after 30 days."), &["caption", "dim-label"]));
             }
-            holder.append(&item_list(&w, &items));
+            holder.append(&item_list(&w, &items, None));
         })
     };
     {
@@ -510,17 +518,21 @@ pub fn view(w: &Window) -> gtk::ScrolledWindow {
                 if found.is_empty() {
                     holder.append(&message_view("edit-find-symbolic", t("No matches"), None));
                 } else {
-                    holder.append(&item_list(&w, &found));
+                    holder.append(&item_list(&w, &found, None));
                 }
                 return;
             }
-            if v.items.is_empty() && !w.i().syncing.get() {
+            let kept = crate::ui::copy::line(&w);
+            if let Some(l) = &kept {
+                holder.append(l);
+            }
+            if kept.is_none() && v.items.is_empty() && !w.i().syncing.get() {
                 holder.append(&message_view("vaultctrl-vault-symbolic", t("Your vault is empty"), Some(t("Add a login, card, identity, note or SSH key with New."))));
             }
             let favs: Vec<&Item> = live.iter().copied().filter(|i| i.favorite).collect();
             if !favs.is_empty() {
                 holder.append(&section(t("Favourites"), &[]));
-                holder.append(&item_list(&w, &favs));
+                holder.append(&item_list(&w, &favs, None));
             }
             holder.append(&section(t("Types"), &[]));
             let types = list();

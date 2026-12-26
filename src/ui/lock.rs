@@ -20,6 +20,7 @@ use crate::rt;
 use crate::ui::cover;
 use crate::ui::widgets::*;
 use crate::ui::window::Window;
+use vaultcore::bw::model::Vault;
 use vaultcore::bw::crypto::{self, SymKey};
 use vaultcore::bw::session::{self, Session};
 
@@ -94,11 +95,45 @@ fn timeout_now() {
     if !w.unlocked() {
         return;
     }
-    if prefs::load().timeout_action == "logout" {
-        w.logout();
-    } else {
+    if prefs::load().timeout_action == "logout" { logout_by_itself(&w) } else { w.lock() }
+}
+
+/// Logging out deletes a saved copy, or items the server may not have any more: only when you ask for it. By itself it
+/// locks then, and only the master password opens the vault again.
+fn logout_by_itself(w: &Window) {
+    if store::has_copy() || w.session().is_some_and(|s| s.may_be_last()) {
+        store::only_password_next();
         w.lock();
+    } else {
+        w.logout();
     }
+}
+
+/// "Log out?", with what may be lost by it.
+pub fn ask_log_out(w: &Window) {
+    let copy = store::has_copy();
+    let mut body = if w.session().is_some_and(|s| s.may_be_last()) {
+        t("VaultCtrl forgets this account and its offline copy on this phone. Your server didn't accept this login. If it was set up again, the items on this phone may be the last copy.")
+    } else {
+        t("VaultCtrl forgets this account and its offline copy on this phone. Your vault stays on the server.")
+    }
+    .to_string();
+    if copy {
+        body += " ";
+        body += t("The saved copy goes too. It may be the last one.");
+    }
+    let w2 = w.clone();
+    confirm(w.widget(), t("Log out?"), Some(&body), if copy { t("Log out and delete the copy") } else { t("Log out") }, true, move || w2.logout());
+}
+
+/// Why only the master password opens the vault now.
+fn only_password_text(u: &store::Unlock) -> &'static str {
+    if u.too_many() { t("Too many wrong tries. Unlock with your master password.") } else { t("Use your master password") }
+}
+
+/// Still the account that this began with? After a log-out nothing of it is kept any more.
+fn still(w: &Window, s: &Arc<Session>) -> bool {
+    w.session().is_some_and(|x| Arc::ptr_eq(&x, s))
 }
 
 /// The phone locking its screen or going to sleep (the login service's Lock and PrepareForSleep
@@ -111,7 +146,7 @@ pub fn watch_phone_lock() {
         if let Some(w) = Window::current() {
             if w.unlocked() {
                 if prefs::load().timeout_action == "logout" && prefs::load().vault_timeout == 0 {
-                    w.logout();
+                    logout_by_itself(&w);
                 } else {
                     w.lock();
                 }
@@ -220,9 +255,10 @@ fn after_unlock(w: &Window, with_secret: bool) {
             let pin = Zeroizing::new(pin);
             let a = s.account();
             let user2 = user.clone();
+            let (w, s) = (w.clone(), s.clone());
             rt::spawn_local(async move {
                 let r = rt::run(async move { tokio::task::spawn_blocking(move || session::pin_protect(&pin, &a, &user2)).await }).await;
-                if let Ok(Ok(wr)) = r {
+                if let Some(wr) = r.ok().and_then(Result::ok).filter(|_| still(&w, &s)) {
                     store::set_pin_memory(wr);
                 }
             });
@@ -251,15 +287,20 @@ pub fn unlock_password(w: &Window, password: Zeroizing<String>, done: impl Fn(Op
     let Some(s) = session(w) else { return };
     let w = w.clone();
     rt::spawn_local(async move {
-        let r = rt::run(async move { tokio::task::spawn_blocking(move || s.unlock_with_password(&password)).await }).await;
+        let s2 = s.clone();
+        let r = rt::run(async move { tokio::task::spawn_blocking(move || s2.unlock_with_password(&password)).await }).await;
+        // Logged out meanwhile: nothing opens, and nothing is written.
+        if !still(&w, &s) {
+            return;
+        }
         match r {
-            Ok(Ok(())) => {
+            Ok(Ok(true)) => {
                 store::password_right();
                 done(None);
                 unlocked(&w, true);
             }
-            Ok(Err(_)) => done(Some(t("Wrong master password").into())),
-            Err(e) => done(Some(e.to_string())),
+            Ok(Ok(false)) => done(Some(t("Wrong master password").into())),
+            _ => done(Some(t("Couldn't check the password. This doesn't count as a wrong try.").into())),
         }
     });
 }
@@ -275,7 +316,7 @@ pub fn unlock_pin(w: &Window, pin: Zeroizing<String>, done: impl Fn(Option<Strin
     }
     let u = store::unlock_state();
     if u.only_password() {
-        done(Some(t("Too many wrong tries. Unlock with your master password.").into()));
+        done(Some(only_password_text(&u).into()));
         return;
     }
     if u.pin_failures >= store::MAX_PIN_FAILURES {
@@ -299,6 +340,9 @@ pub fn unlock_pin(w: &Window, pin: Zeroizing<String>, done: impl Fn(Option<Strin
         })
         .await;
         PIN_CHECKING.with(|c| c.set(false));
+        if !still(&w, &s) {
+            return;
+        }
         match r {
             Ok(Ok(())) => {
                 done(None);
@@ -317,7 +361,7 @@ pub async fn unlock_fingerprint(w: &Window) -> Result<(), String> {
     let Some(s) = session(w) else { return Err(String::new()) };
     let u = store::unlock_state();
     if u.only_password() {
-        return Err(t("Too many wrong tries. Unlock with your master password.").into());
+        return Err(only_password_text(&u).into());
     }
     if fingers().await.as_deref() != Some(u.bio_fingers.as_str()) {
         disable_fingerprint();
@@ -325,6 +369,9 @@ pub async fn unlock_fingerprint(w: &Window) -> Result<(), String> {
     }
     if !verify_fingerprint().await {
         return Err(t("Couldn't unlock with your fingerprint.").into());
+    }
+    if !still(w, &s) {
+        return Err(String::new());
     }
     let key = store::unwrap_with(keys::BIOMETRIC, &u.bio_wrapped).and_then(|b| SymKey::from_bytes(&b).ok()).ok_or_else(|| t("Fingerprint unlock isn't set up any more.").to_string())?;
     s.unlock_with_key(key).map_err(|e| crate::i18n::err(&e))?;
@@ -340,11 +387,12 @@ pub fn enable_pin(w: &Window, pin: Zeroizing<String>, persistent: bool, done: im
     let Some(user) = s.user_key() else { return };
     let len = pin.len();
     let enc_pin = crypto::enc(&pin, &user);
+    let w = w.clone();
     rt::spawn_local(async move {
         let a = s.account();
         let r = rt::run(async move { tokio::task::spawn_blocking(move || session::pin_protect(&pin, &a, &user)).await }).await;
         match r {
-            Ok(Ok(wrapped)) => {
+            Ok(Ok(wrapped)) if still(&w, &s) => {
                 done(store::set_pin_protected(Some(wrapped), persistent, len, enc_pin));
             }
             _ => done(false),
@@ -377,6 +425,10 @@ pub async fn enable_fingerprint(w: &Window) -> Result<(), String> {
     keys::delete(keys::BIOMETRIC);
     let wrapped = store::wrap_with(keys::BIOMETRIC, &user.to_bytes()).ok_or_else(|| t("Couldn't open the keyring.").to_string())?;
     let fingers = fingers().await.unwrap_or_default();
+    if !still(w, &s) {
+        keys::delete(keys::BIOMETRIC);
+        return Err(String::new());
+    }
     store::update_unlock(|u| {
         u.bio_wrapped = wrapped;
         u.bio_fingers = fingers;
@@ -673,7 +725,7 @@ pub fn unlock_view(w: &Window, compact: bool) -> gtk::Box {
         });
     }
     if u.only_password() {
-        set_msg(t("Too many wrong tries. Unlock with your master password."), false);
+        set_msg(only_password_text(&u), false);
     } else if !pin_ok && u.pin_set {
         set_msg(if u.pin_failures >= store::MAX_PIN_FAILURES { t("Too many wrong PINs. Unlock with your master password.") } else { t("Enter your master password once after VaultCtrl restarts; then the PIN works again.") }, false);
     }
@@ -724,8 +776,7 @@ pub fn unlock_view(w: &Window, compact: bool) -> gtk::Box {
         let out = gtk::Button::builder().label(t("Log out")).css_classes(["flat"]).build();
         let w2 = w.clone();
         out.connect_clicked(move |_| {
-            let w3 = w2.clone();
-            cover::own(|| confirm(w2.widget(), t("Log out?"), Some(t("VaultCtrl forgets this account and its offline copy on this phone. Your vault stays on the server.")), t("Log out"), true, move || w3.logout()));
+            cover::own(|| ask_log_out(&w2));
         });
         bottom.append(&out);
     }
@@ -769,19 +820,24 @@ pub fn keyring_page(w: &Window) -> adw::NavigationPage {
 /// Asks for the master password again before showing or copying an item's secrets ("Master password
 /// re-prompt"). `then` runs after the right password.
 pub fn reprompt(w: &Window, then: impl Fn() + 'static) {
-    ask_password(w, t("This item is protected. Enter your master password to continue."), then, || {});
+    ask_password(w, t("This item is protected. Enter your master password to continue."), false, move |_| then(), || {});
 }
 
 /// Asks for the master password before a setting makes the vault easier to open: with only the PIN, or a
 /// vault left open, nobody gets a lasting way in. `then` runs after the right password, `left` when it was
 /// left or the vault locked.
 pub fn confirm_owner(w: &Window, then: impl Fn() + 'static, left: impl Fn() + 'static) {
-    ask_password(w, t("Enter your master password to change how VaultCtrl unlocks."), then, left);
+    ask_password(w, t("Enter your master password to change how VaultCtrl unlocks."), false, move |_| then(), left);
 }
 
-/// The question of both. Checked on the phone, so also offline. After 5 wrong ones in a row the vault locks,
+/// Opens the saved copy with the master password it had then.
+pub fn open_copy(w: &Window, then: impl Fn(Vault) + 'static) {
+    ask_password(w, t("This copy needs the master password you had then."), true, move |v| v.into_iter().for_each(&then), || {});
+}
+
+/// The question of all three; with `copy` it is the saved copy's password. Checked on the phone, so also offline. After 5 wrong ones in a row the vault locks,
 /// and only the master password opens it (store.rs).
-fn ask_password(w: &Window, body: &str, then: impl Fn() + 'static, left: impl Fn() + 'static) {
+fn ask_password(w: &Window, body: &str, copy: bool, then: impl Fn(Option<Vault>) + 'static, left: impl Fn() + 'static) {
     let d = adw::AlertDialog::new(Some(t("Confirm it's you")), Some(body));
     let right = Rc::new(Cell::new(false));
     {
@@ -832,9 +888,18 @@ fn ask_password(w: &Window, body: &str, then: impl Fn() + 'static, left: impl Fn
         let (then, err, d2, w2, right) = (then.clone(), err.clone(), d2.clone(), w2.clone(), right.clone());
         store::count_password();
         rt::spawn_local(async move {
-            let ok = rt::run(async move { tokio::task::spawn_blocking(move || s.is_password(&p)).await.unwrap_or_else(|e| Err(e.into())) }).await;
+            let s2 = s.clone();
+            let check = move || if copy { s2.copied_vault(Some(&p)).map(|v| (v.is_some(), v)) } else { s2.is_password(&p).map(|ok| (ok, None)) };
+            let (ok, vault) = match rt::run(async move { tokio::task::spawn_blocking(check).await.unwrap_or_else(|e| Err(e.into())) }).await {
+                Ok((ok, v)) => (Ok(ok), v),
+                Err(e) => (Err(e), None),
+            };
+            if !still(&w2, &s) {
+                return;
+            }
             // (Also when the question was left meanwhile.)
             match ok {
+                Ok(true) if copy => store::uncount_password(),
                 Ok(true) => store::password_right(),
                 Ok(false) if store::unlock_state().only_password() => {
                     if w2.unlocked() {
@@ -850,7 +915,7 @@ fn ask_password(w: &Window, body: &str, then: impl Fn() + 'static, left: impl Fn
             if matches!(ok, Ok(true)) {
                 right.set(true);
                 d.force_close();
-                then();
+                then(vault);
                 return;
             }
             err.set_label(&match ok {

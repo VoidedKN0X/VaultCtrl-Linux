@@ -100,8 +100,7 @@ fn account_group(w: &Window) -> adw::PreferencesGroup {
     g.add(&action_row(t("Lock now"), None, Some("system-lock-screen-symbolic"), move || w2.lock()));
     let w2 = w.clone();
     let out = action_row(t("Log out"), Some(t("Removes this account and its offline copy from this phone")), Some("system-shutdown-symbolic"), move || {
-        let w3 = w2.clone();
-        confirm(w2.widget(), t("Log out?"), Some(t("VaultCtrl forgets this account and its offline copy on this phone. Your vault stays on the server.")), t("Log out"), true, move || w3.logout());
+        lock_ui::ask_log_out(&w2);
     });
     g.add(&out);
     g

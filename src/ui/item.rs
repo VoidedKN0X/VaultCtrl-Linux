@@ -15,7 +15,7 @@ use crate::ui::clip;
 use crate::ui::vault::{copy_secret, kind_icon, kind_name, launchable, totp_widget};
 use crate::ui::widgets::*;
 use crate::ui::window::{Changed, Window};
-use vaultcore::bw::model::{self, Item};
+use vaultcore::bw::model::{self, Item, Vault};
 use vaultcore::bw::totp::Totp;
 
 const DOTS: &str = "••••••••";
@@ -324,8 +324,8 @@ fn history_sheet(w: &Window, it: &Item) {
     sheet(w.widget(), t("Password history"), &col);
 }
 
-fn build(w: &Window, it: &Item, col: &gtk::Box) {
-    let v = w.vault();
+/// `copy`: it's in the saved copy `v`, so its files can't be had (they aren't on the phone).
+fn build(w: &Window, v: &Vault, it: &Item, col: &gtk::Box, copy: bool) {
     // The head: tile, name, type and owner.
     let head = hbox(14);
     head.set_margin_top(6);
@@ -540,6 +540,10 @@ fn build(w: &Window, it: &Item, col: &gtk::Box) {
         for a in &it.attachments {
             let r = adw::ActionRow::builder().title(glib_escape(if a.file_name.is_empty() { t("(unreadable name)") } else { &a.file_name })).subtitle(glib_escape(&a.size_name)).build();
             r.add_prefix(&tile("mail-attachment-symbolic"));
+            if copy {
+                lb.append(&r);
+                continue;
+            }
             let dl = gtk::Button::builder().icon_name("document-save-symbolic").tooltip_text(t("Download")).css_classes(["flat", "circular"]).valign(gtk::Align::Center).build();
             let (w2, id, a2) = (w.clone(), it.id.clone(), a.clone());
             dl.connect_clicked(move |_| save_attachment(&w2, &id, &a2));
@@ -591,12 +595,21 @@ fn build(w: &Window, it: &Item, col: &gtk::Box) {
     col.append(&g);
 }
 
+/// Opens the item `id` of the saved copy `v`: only to read.
+pub fn open_copied(w: &Window, v: &Vault, id: &str) {
+    let Some(it) = v.items.iter().find(|i| i.id == id) else { return };
+    let (sw, col) = page_column();
+    col.set_spacing(4);
+    build(w, v, it, &col, true);
+    w.push(&sub_page(kind_name(it.kind), "copyitem", &sw, &[]));
+}
+
 /// Opens the item `id`.
 pub fn open(w: &Window, id: &str) {
     let Some(it) = w.item(id) else { return };
     let (sw, col) = page_column();
     col.set_spacing(4);
-    build(w, &it, &col);
+    build(w, &w.vault(), &it, &col, false);
     let edit = square("document-edit-symbolic", t("Edit"));
     edit.set_visible(it.edit && it.deleted.is_none());
     {
@@ -639,7 +652,7 @@ pub fn open(w: &Window, id: &str) {
             match w2.item(&id) {
                 Some(it) => {
                     clear(&col);
-                    build(&w2, &it, &col);
+                    build(&w2, &w2.vault(), &it, &col, false);
                 }
                 None => {
                     if col.root().is_some() && w2.unlocked() {

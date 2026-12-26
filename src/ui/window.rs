@@ -201,7 +201,8 @@ impl Window {
                 Err(e) => {
                     let msg = crate::i18n::err(&e);
                     w.0.sync_error.replace(Some(msg.clone()));
-                    if !quiet || msg.contains("log in again") {
+                    // (By its own words: the message is translated.)
+                    if !quiet || e.is::<vaultcore::bw::api::Refused>() || format!("{e:#}").contains("log in again") {
                         w.toast(&crate::i18n::f("Couldn't sync: {error}", &[("error", &msg)]));
                     }
                 }

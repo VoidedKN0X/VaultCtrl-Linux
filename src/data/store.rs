@@ -5,6 +5,8 @@
 //! - account.bin: server, e-mail, KDF settings and the account's keys (still encrypted with the
 //!   master key, as the server has them);
 //! - tokens.bin: the access and refresh tokens;
+//! - copy.bin: only after the server said the vault is empty: the last sync before that, with the account's keys of
+//!   then (the items still encrypted, like in vault.bin);
 //! - vault.bin: the last sync, the offline copy (its items still encrypted with the vault's keys);
 //! - unlock.bin: the user key wrapped by the PIN (Bitwarden's pinKeyEncryptedUserKey), by the
 //!   fingerprint key and, with "Never" as timeout, by the never-lock key; and the wrong-PIN count.
@@ -23,7 +25,7 @@ use serde_json::Value;
 
 use crate::data::keys;
 use vaultcore::bw::api::Tokens;
-use vaultcore::bw::session::{Account, Store};
+use vaultcore::bw::session::{Account, SavedCopy, Store, VaultCopy};
 
 /// Tells you that something couldn't be saved (from any thread).
 pub fn not_saved() {
@@ -88,6 +90,34 @@ pub fn load_cache() -> Value {
     v.unwrap_or(Value::Null)
 }
 
+/// The vault from before the server said that it's empty.
+fn load_copy() -> SavedCopy {
+    if !has_copy() {
+        return SavedCopy::None;
+    }
+    load_sealed("copy.bin").and_then(|b| serde_json::from_slice(&b).ok()).map_or(SavedCopy::Shut, SavedCopy::Here)
+}
+
+/// Whether it opens now or not.
+pub fn has_copy() -> bool {
+    !gone(&file("copy.bin"))
+}
+
+/// When the vault in the saved copy was synced; 0: it can't be opened now. None: there is no copy.
+pub fn copy_date() -> Option<i64> {
+    match load_copy() {
+        SavedCopy::None => None,
+        SavedCopy::Here(c) => Some(c.account.last_sync.max(1)),
+        SavedCopy::Shut => Some(0),
+    }
+}
+
+/// You chose the server's vault. False: the copy is still there.
+pub fn drop_copy() -> bool {
+    let now = *generation();
+    Sealed(now).drop_copy()
+}
+
 /// The offline copy is there, but it couldn't be read: until the next sync the vault looks empty.
 static CACHE_LOST: AtomicBool = AtomicBool::new(false);
 
@@ -121,6 +151,14 @@ fn sync_dir() {
     }
 }
 
+/// Deletes a file, overwritten first, so the sealed bytes don't linger in place. False: it's still there.
+fn erase(p: &Path) -> bool {
+    if let Ok(m) = std::fs::metadata(p) {
+        let _ = std::fs::write(p, vec![0u8; m.len() as usize]);
+    }
+    std::fs::remove_file(p).is_ok() || gone(p)
+}
+
 /// Test builds: CTRL_TEST_RESET_KILL=<step> ends the app on the spot at that step.
 fn test_kill(step: &str) {
     if crate::hook!("CTRL_TEST_RESET_KILL").as_deref() == Ok(step) {
@@ -142,15 +180,11 @@ pub fn forget_all() -> bool {
     let list = list.unwrap_or_default();
     for p in list {
         // The account's files and a half-written one of them.
-        let ours = p.file_stem().and_then(|s| s.to_str()).is_some_and(|s| ["account", "tokens", "vault", "unlock"].contains(&s)) && p.extension().is_some_and(|e| e == "bin" || e == "tmp");
+        let ours = p.file_stem().and_then(|s| s.to_str()).is_some_and(|s| ["account", "tokens", "vault", "copy", "unlock"].contains(&s)) && p.extension().is_some_and(|e| e == "bin" || e == "tmp");
         if !ours {
             continue;
         }
-        // Overwrite before removing, so the sealed bytes don't linger in place.
-        if let Ok(m) = std::fs::metadata(&p) {
-            let _ = std::fs::write(&p, vec![0u8; m.len() as usize]);
-        }
-        all &= std::fs::remove_file(&p).is_ok() || gone(&p);
+        all &= erase(&p);
     }
     sync_dir();
     test_kill("erased");
@@ -160,6 +194,7 @@ pub fn forget_all() -> bool {
     keys::delete(keys::AUTO);
     // Without it, whatever the storage still holds of the old files can't be opened by anyone.
     keys::delete(keys::DATA);
+    INSTEAD_OF_LOGOUT.store(false, Ordering::SeqCst);
     if let Ok(mut m) = MEMORY_PIN.lock() {
         *m = None;
     }
@@ -185,11 +220,9 @@ impl Sealed {
         Sealed(*generation())
     }
 
-    fn save(&self, name: &str, plain: &[u8]) {
+    fn save(&self, name: &str, plain: &[u8]) -> bool {
         let g = generation();
-        if *g == self.0 {
-            save_sealed(name, plain);
-        }
+        *g == self.0 && save_sealed(name, plain)
     }
 }
 
@@ -211,10 +244,26 @@ impl Store for Sealed {
             self.save("tokens.bin", &j);
         }
     }
-    fn save_cache(&self, v: &Value) {
-        if let Ok(j) = serde_json::to_vec(v) {
-            self.save("vault.bin", &j);
+    fn save_cache(&self, v: &Value) -> bool {
+        serde_json::to_vec(v).is_ok_and(|j| self.save("vault.bin", &j))
+    }
+    fn has_cache(&self) -> bool {
+        !gone(&file("vault.bin"))
+    }
+    fn load_copy(&self) -> SavedCopy {
+        load_copy()
+    }
+    fn save_copy(&self, c: &VaultCopy) -> bool {
+        serde_json::to_vec(c).is_ok_and(|j| self.save("copy.bin", &j))
+    }
+    fn drop_copy(&self) -> bool {
+        let g = generation();
+        if *g != self.0 {
+            return false;
         }
+        let _ = std::fs::remove_file(file("copy.bin"));
+        sync_dir();
+        !has_copy()
     }
 }
 
@@ -233,6 +282,9 @@ pub struct Unlock {
     pub pin_failures: u32,
     /// Wrong master passwords in a row where the open vault asked for it ([only_password]).
     pub password_failures: u32,
+    /// The timeout would have logged out, but what is on the phone may be the last copy: locked until the master
+    /// password was right ([only_password]).
+    pub instead_of_logout: bool,
     /// The user key sealed with the fingerprint key.
     pub bio_wrapped: String,
     /// The fingers enrolled in fprintd when fingerprint unlock was turned on.
@@ -346,6 +398,7 @@ pub fn unlock_state() -> Unlock {
     // Without the file (or the key to it) nothing but the master password opens the vault anyway.
     let ask = kept.is_some();
     let mut u = kept.unwrap_or_default();
+    u.instead_of_logout |= INSTEAD_OF_LOGOUT.load(Ordering::SeqCst);
     if u.pin_set {
         u.pin_failures = merged_failures(u.pin_failures, keyring_failures(&PINS), PINS.here.load(Ordering::SeqCst));
     }
@@ -429,29 +482,72 @@ pub const MAX_PIN_FAILURES: u32 = 5;
 pub const MAX_PASSWORD_FAILURES: u32 = 5;
 
 impl Unlock {
-    /// Too many wrong master passwords with the vault open: whoever did that knows the PIN at most, so
-    /// neither the PIN, the fingerprint nor "Never" opens the vault until the master password was right.
+    /// Too many wrong master passwords with the vault open (whoever did that knows the PIN at most), or a
+    /// timeout that stands for a log-out: neither the PIN, the fingerprint nor "Never" opens the vault until the master password was right.
     pub fn only_password(&self) -> bool {
+        self.instead_of_logout || self.too_many()
+    }
+    pub fn too_many(&self) -> bool {
         self.password_failures >= MAX_PASSWORD_FAILURES
+    }
+    fn password_tried(&mut self) {
+        self.password_failures += 1;
+    }
+    fn try_taken_back(&mut self) {
+        self.password_failures = self.password_failures.saturating_sub(1);
     }
 }
 
 /// A master password is about to be checked in the open vault. Counted before, so that ending VaultCtrl
 /// during the check saves no try; [password_right] takes it back.
 pub fn count_password() {
-    update_unlock(|u| u.password_failures += 1);
+    update_unlock(Unlock::password_tried);
 }
 
-/// It couldn't be checked after all: that was no wrong try.
+/// It couldn't be checked after all, or it was the right one of a saved copy (which says nothing about the
+/// master password in use): that was no wrong try, and the ones before it still count.
 pub fn uncount_password() {
-    update_unlock(|u| u.password_failures = u.password_failures.saturating_sub(1));
+    update_unlock(Unlock::try_taken_back);
 }
 
 /// The master password was right, wherever it was asked for.
 pub fn password_right() {
-    if unlock_state().password_failures > 0 {
-        update_unlock(|u| u.password_failures = 0);
+    INSTEAD_OF_LOGOUT.store(false, Ordering::SeqCst);
+    let u = unlock_state();
+    if u.password_failures > 0 || u.instead_of_logout {
+        update_unlock(|u| (u.password_failures, u.instead_of_logout) = (0, false));
     }
+}
+
+/// Also when it can't be written.
+static INSTEAD_OF_LOGOUT: AtomicBool = AtomicBool::new(false);
+
+/// Only the master password opens the vault next time, also after a restart. When that can't be written, the PIN, the
+/// fingerprint and "Never" go, as they would with a log-out: a restart must not bring them back.
+pub fn only_password_next() {
+    INSTEAD_OF_LOGOUT.store(true, Ordering::SeqCst);
+    if only_password_written(unlock_state(), &file("unlock.bin"), save_unlock) {
+        return;
+    }
+    sync_dir();
+    if let Ok(mut m) = MEMORY_PIN.lock() {
+        *m = None;
+    }
+    // (On a thread: a keyring that doesn't answer is waited for, and without the file they open nothing.)
+    std::thread::spawn(|| {
+        keys::delete(keys::AUTO);
+        keys::delete(keys::BIOMETRIC);
+    });
+}
+
+/// False: it couldn't be written, and `path`, which would still allow the rest, was deleted.
+fn only_password_written(mut u: Unlock, path: &Path, save: impl Fn(&Unlock) -> bool) -> bool {
+    u.instead_of_logout = true;
+    let written = save(&u);
+    if !written {
+        erase(path);
+    }
+    written
 }
 
 /// Milliseconds since boot, counting suspend.
@@ -509,12 +605,50 @@ mod tests {
         let mut u: super::Unlock = serde_json::from_str(r#"{"pin_set": true, "pin_failures": 2}"#).unwrap();
         assert_eq!((u.password_failures, u.only_password()), (0, false));
         for n in 1..=5 {
-            u.password_failures += 1;
+            u.password_tried();
             // The next start reads it from the file.
             u = serde_json::from_slice(&serde_json::to_vec(&u).unwrap()).unwrap();
             assert_eq!(u.only_password(), n == 5);
         }
         // Wrong PINs are counted on their own.
         assert_eq!(u.pin_failures, 2);
+    }
+
+    /// Four wrong ones, then a saved copy opened with the master password of then, then one more wrong one.
+    #[test]
+    fn opening_the_copy_gives_no_new_tries() {
+        let mut u = super::Unlock::default();
+        (0..4).for_each(|_| u.password_tried());
+        u.password_tried();
+        u.try_taken_back();
+        assert_eq!((u.password_failures, u.only_password()), (4, false));
+        u.password_tried();
+        assert!(u.only_password());
+    }
+
+    /// It can't be written: nothing is left that lets the PIN, the fingerprint or "Never" open the vault.
+    #[test]
+    fn a_timeout_that_cannot_be_written_leaves_only_the_password() {
+        let d = std::env::temp_dir().join(format!("vaultctrl-unlock-{}", std::process::id()));
+        let p = d.join("unlock.bin");
+        let save = |u: &super::Unlock| super::write_private(&p, &serde_json::to_vec(u).unwrap());
+        let u = super::Unlock { pin_set: true, pin_protected: "x".into(), auto_wrapped: "y".into(), ..Default::default() };
+        assert!(save(&u));
+        assert!(super::only_password_written(u.clone(), &p, save));
+        let kept: super::Unlock = serde_json::from_slice(&std::fs::read(&p).unwrap()).unwrap();
+        assert!(kept.only_password() && kept.pin_set);
+        assert!(save(&u));
+        // (No new file can be made here, as with a full storage; that stops root as well.)
+        std::fs::create_dir_all(d.join("unlock.tmp")).unwrap();
+        assert!(!super::only_password_written(u, &p, save));
+        assert!(super::gone(&p));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_timeout_instead_of_a_logout_is_no_wrong_try() {
+        let mut u = super::Unlock { instead_of_logout: true, ..Default::default() };
+        u = serde_json::from_slice(&serde_json::to_vec(&u).unwrap()).unwrap();
+        assert_eq!((u.only_password(), u.too_many(), u.password_failures), (true, false, 0));
     }
 }
