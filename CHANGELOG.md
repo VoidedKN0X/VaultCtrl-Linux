@@ -4,6 +4,10 @@ What changed in each release of VaultCtrl for Linux, newest first. Every release
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.VaultCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.17 (2026-12-26)
+
+When the phone's keyring doesn't answer, VaultCtrl no longer stands still, at the start or after a PIN was entered. (In 1.0.16 that could take about 15 seconds.) At the start it says that it is waiting for the keyring and goes on by itself; after about 15 seconds without an answer you can try again. If the vault should lock in the meantime, it stays locked.
+
 ## v1.0.16 (2026-12-26)
 
 An empty answer from your server no longer costs you the vault on this phone. If the server suddenly says that your vault is empty, VaultCtrl keeps the items from the last sync aside and shows a line above the list. You can look at them, read only, or choose the server's vault. The copy goes by itself only when everything in it is back on the server.

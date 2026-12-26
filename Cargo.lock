@@ -2718,7 +2718,7 @@ dependencies = [
 
 [[package]]
 name = "vaultctrl"
-version = "1.0.16"
+version = "1.0.17"
 dependencies = [
  "aes 0.8.4",
  "aes-gcm",
