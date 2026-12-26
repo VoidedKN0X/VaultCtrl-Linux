@@ -141,7 +141,7 @@ pub fn sub_page_with(title: &str, subtitle: Option<&str>, tag: &str, content: &i
     let page = adw::NavigationPage::builder().title(title).child(&tv).build();
     // Only the tags something looks up: a tag stays taken while its page closes, so reopening a
     // tagged page quickly would be refused.
-    if matches!(tag, "item" | "send") {
+    if matches!(tag, "item" | "send" | "copy") {
         page.set_tag(Some(tag));
     }
     (page, tl, sub)
