@@ -42,6 +42,56 @@ fn group_box(title: &str) -> (gtk::Box, gtk::ListBox) {
     (b, l)
 }
 
+/// `options` (key, label) with what is stored among them, as it is: another app may have written "02" for "2", or a brand
+/// that isn't in the list (then under `label`). Its key is the stored text itself, so choosing it changes nothing.
+fn with_stored(mut options: Vec<(String, String)>, stored: &str, label: &str) -> Vec<(String, String)> {
+    if options.iter().any(|o| o.0 == stored) {
+        return options;
+    }
+    // A number with zeros in front is that number.
+    let number = Some(stored).filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())).map(|s| s.trim_start_matches('0')).filter(|s| !s.is_empty());
+    match options.iter_mut().find(|o| Some(o.0.as_str()) == number) {
+        Some(o) => o.0 = stored.to_string(),
+        // (Behind "Choose", where the list has that.)
+        None => options.insert(options.first().is_some_and(|o| o.0.is_empty()) as usize, (stored.to_string(), label.to_string())),
+    }
+    options
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn what_is_stored_is_in_the_list_as_it_is() {
+        let months = || -> Vec<(String, String)> { std::iter::once((String::new(), "Choose".to_string())).chain((1..=12).map(|m| (m.to_string(), format!("{m:02}")))).collect() };
+        // Known, or nothing stored: the list stays as it was.
+        assert_eq!(super::with_stored(months(), "", ""), months());
+        assert_eq!(super::with_stored(months(), "2", "2"), months());
+        // "02" is February, and stays "02".
+        let l = super::with_stored(months(), "02", "02");
+        assert_eq!((l.len(), &l[2]), (13, &("02".to_string(), "02".to_string())));
+        // Anything else is shown as it is.
+        for odd in ["13", "0", "00", "+2", " 2", "2 ", "Feb", "\u{662}"] {
+            let l = super::with_stored(months(), odd, odd);
+            assert_eq!((l.len(), &l[1]), (14, &(odd.to_string(), odd.to_string())), "{odd}");
+        }
+        let l = super::with_stored(vec![(String::new(), "Choose".into()), ("Visa".into(), "Visa".into())], "visa", "visa");
+        assert_eq!(l[1], ("visa".to_string(), "visa".to_string()));
+        assert_eq!(l.len(), 3);
+    }
+
+    #[test]
+    fn a_link_that_is_not_in_the_list_is_shown() {
+        let two = || vec![("100".to_string(), "Username".to_string()), ("101".to_string(), "Password".to_string())];
+        assert_eq!(super::with_stored(two(), "101", "Password"), two());
+        // An identity's: the number, first in the list, which has no "Choose".
+        assert_eq!(super::with_stored(two(), "412", "412")[0], ("412".to_string(), "412".to_string()));
+        assert_eq!(super::with_stored(two(), "304", "Brand")[0], ("304".to_string(), "Brand".to_string()));
+        // Linked to nothing: that stays so too.
+        assert_eq!(super::with_stored(two(), "", "Choose")[0], (String::new(), "Choose".to_string()));
+        assert_eq!(super::with_stored(two(), "412", "412").len(), 3);
+    }
+}
+
 /// A drop-down row choosing one of `options` (key, label).
 fn combo_row(title: &str, options: &[(String, String)], selected: &str, on: impl Fn(&str) + 'static) -> adw::ComboRow {
     let labels: Vec<&str> = options.iter().map(|o| o.1.as_str()).collect();
@@ -242,7 +292,9 @@ fn fields_section(it: &Shared) -> gtk::Box {
                         };
                         let cur = fl.linked_id.map(|x| x.to_string()).unwrap_or_default();
                         let it2 = it.clone();
-                        let c = combo_row(t("Linked to"), &opts, &cur, move |k| {
+                        // An identity's or another app's own link, or none.
+                        let name = fl.linked_id.and_then(super::item::linked_name).unwrap_or(if cur.is_empty() { t("Choose") } else { &cur });
+                        let c = combo_row(t("Linked to"), &with_stored(opts, &cur, name), &cur, move |k| {
                             if let Some(x) = it2.borrow_mut().fields.get_mut(i) {
                                 x.linked_id = k.parse().ok();
                             }
@@ -402,13 +454,13 @@ fn type_section(w: &Window, it: &Shared) -> gtk::Box {
             let brands = ["", "Visa", "Mastercard", "Amex", "Discover", "Diners Club", "JCB", "Maestro", "UnionPay", "RuPay", "Other"];
             let opts: Vec<(String, String)> = brands.iter().map(|b| (b.to_string(), if b.is_empty() { t("Choose").to_string() } else if *b == "Other" { t("Other").to_string() } else { b.to_string() })).collect();
             let it2 = it.clone();
-            lb.append(&combo_row(t("Brand"), &opts, &c.brand, move |k| it2.borrow_mut().card.brand = k.to_string()));
+            lb.append(&combo_row(t("Brand"), &with_stored(opts, &c.brand, &c.brand), &c.brand, move |k| it2.borrow_mut().card.brand = k.to_string()));
             let num = password_row_bound(t("Number"), &c.number, it, |x, v| x.card.number = v.replace(' ', ""));
             num.set_input_purpose(gtk::InputPurpose::Digits);
             lb.append(&num);
             let months: Vec<(String, String)> = std::iter::once(("".to_string(), t("Choose").to_string())).chain((1..=12).map(|m| (m.to_string(), format!("{m:02}")))).collect();
             let it2 = it.clone();
-            lb.append(&combo_row(t("Expiry month"), &months, &c.exp_month, move |k| it2.borrow_mut().card.exp_month = k.to_string()));
+            lb.append(&combo_row(t("Expiry month"), &with_stored(months, &c.exp_month, &c.exp_month), &c.exp_month, move |k| it2.borrow_mut().card.exp_month = k.to_string()));
             let year = entry_row_bound(t("Expiry year"), &c.exp_year, it, |x, v| x.card.exp_year = v);
             year.set_input_purpose(gtk::InputPurpose::Digits);
             lb.append(&year);

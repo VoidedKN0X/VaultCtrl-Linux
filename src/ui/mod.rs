@@ -21,6 +21,7 @@ pub mod lock;
 pub mod login;
 pub mod quick;
 pub mod send;
+pub mod says;
 pub mod settings;
 pub mod targets;
 mod title_slot;

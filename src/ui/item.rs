@@ -20,6 +20,21 @@ use vaultcore::bw::totp::Totp;
 
 const DOTS: &str = "••••••••";
 
+/// The name of the field that a linked custom field stands for, where there is one.
+pub fn linked_name(id: u32) -> Option<&'static str> {
+    Some(match id {
+        100 => t("Username"),
+        101 => t("Password"),
+        300 => t("Cardholder name"),
+        301 => t("Expiry month"),
+        302 => t("Expiry year"),
+        303 => t("Security code"),
+        304 => t("Brand"),
+        305 => t("Number"),
+        _ => return None,
+    })
+}
+
 /// A plain value with a copy button.
 fn value_row(title: &str, value: &str, copy_msg: Option<&'static str>, mono: bool) -> adw::ActionRow {
     let r = adw::ActionRow::builder().title(glib_escape(title)).subtitle(glib_escape(value)).subtitle_selectable(true).build();
@@ -517,17 +532,7 @@ fn build(w: &Window, v: &Vault, it: &Item, col: &gtk::Box, copy: bool) {
                     lb.append(&r);
                 }
                 3 => {
-                    let target = match fl.linked_id {
-                        Some(100) => t("Username"),
-                        Some(101) => t("Password"),
-                        Some(300) => t("Cardholder name"),
-                        Some(301) => t("Expiry month"),
-                        Some(302) => t("Expiry year"),
-                        Some(303) => t("Security code"),
-                        Some(304) => t("Brand"),
-                        Some(305) => t("Number"),
-                        _ => t("Another field"),
-                    };
+                    let target = fl.linked_id.and_then(linked_name).unwrap_or(t("Another field"));
                     lb.append(&value_row(name, &f("Linked to {field}", &[("field", &target)]), None, false));
                 }
                 _ => lb.append(&value_row(name, &fl.value, Some(n_("Copied")), false)),
