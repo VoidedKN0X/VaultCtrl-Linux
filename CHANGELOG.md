@@ -4,6 +4,10 @@ What changed in each release of VaultCtrl for Linux, newest first. Every release
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.VaultCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.18 (2026-12-27)
+
+The page of a proxy or of a Wi-Fi that wants a sign-in is no longer called an ended session. Unlocking with your fingerprint: the app asks for your finger on every lock while it is in front, stops asking when you leave it, and tries once more when another program has the reader. When you leave Settings while it asks for your finger to turn this on, it stays off. Before, the reader could stay busy after you left, so that nothing else could use it. Fingerprint unlock is only turned on when the reader also says which fingers are enrolled; before, it could go off again by itself at the next lock. When the vault locks while fingerprint unlock is being turned on, it stays off. All of this was found by reading the code. Saving an attachment or your settings over a file that exists already no longer leaves a cut-off file when the phone's storage is full (found by reading the code). The account button and the delete key of the PIN page have names for screen readers, and short dates follow the phone's language. Short messages at the bottom are no longer broken inside a word, and long ones stay inside their frame. With very large text, pages are no longer wider than the screen: long words go on a second line. Checked with a stand-in server on a Fairphone 6 and on a PC with the phone's system; the fingerprint only with a stand-in reader, not with a real finger. A real Bitwarden or Vaultwarden server hasn't been tried.
+
 ## v1.0.17 (2026-12-26)
 
 When the phone's keyring doesn't answer, VaultCtrl no longer stands still, at the start or after a PIN was entered. (In 1.0.16 that could take about 15 seconds.) At the start it says that it is waiting for the keyring and goes on by itself; after about 15 seconds without an answer you can try again. If the vault should lock in the meantime, it stays locked.
