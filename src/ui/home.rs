@@ -65,6 +65,11 @@ fn tab_bar(stack: &adw::ViewStack, tabs: &[(&'static str, &'static str, &'static
     bar
 }
 
+/// The name of the tab that shows.
+pub fn tab_name() -> Option<gtk::glib::GString> {
+    STACK.with(|s| s.borrow().as_ref().and_then(|st| st.visible_child_name()))
+}
+
 pub fn select_tab(name: &str) {
     // Not borrowed while switching: the tab's notify handlers run at once.
     if let Some(st) = STACK.with(|s| s.borrow().clone()) {
@@ -77,6 +82,8 @@ pub fn profile_button(w: &Window) -> gtk::Button {
     let email = w.session().map(|s| s.account().email).unwrap_or_default();
     let initial = email.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "V".into());
     let b = gtk::Button::builder().css_classes(["profile-button"]).valign(gtk::Align::Center).tooltip_text(t("You")).build();
+    // (Else a screen reader says only the initials.)
+    b.update_property(&[gtk::accessible::Property::Label(t("You"))]);
     b.set_child(Some(&gtk::Label::builder().label(initial).css_classes(["profile-initial"]).build()));
     let w = w.clone();
     b.connect_clicked(move |_| w.push(&crate::ui::you::page(&w)));
@@ -117,6 +124,8 @@ fn tab(content: &impl IsA<gtk::Widget>, actions: &[&gtk::Widget]) -> adw::Toolba
 
 pub fn page(w: &Window) -> adw::NavigationPage {
     let stack = adw::ViewStack::new();
+    // (Else a title too long for one tab at large text makes all four wider than the screen.)
+    stack.set_hhomogeneous(false);
     let vault_actions = hbox(8);
     vault_actions.append(&sync_button(w));
     vault_actions.append(&profile_button(w));

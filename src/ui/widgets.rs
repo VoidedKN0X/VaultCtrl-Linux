@@ -115,13 +115,13 @@ pub fn back_bar(title: &str, subtitle: Option<&str>, actions: &[&gtk::Widget]) -
     let back = gtk::Button::builder().icon_name("go-previous-symbolic").tooltip_text(t("Back")).css_classes(["square-button"]).valign(gtk::Align::Center).action_name("navigation.pop").build();
     hb.pack_start(&back);
     // A title that doesn't fit next to the buttons goes on two lines instead of being cut off.
-    let tl = gtk::Label::builder().label(title).xalign(0.0).max_width_chars(26 * 98304 / gtk::Settings::default().map_or(98304, |s| s.gtk_xft_dpi()).max(98304)).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).natural_wrap_mode(gtk::NaturalWrapMode::None).lines(2).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["back-title"]).build();
+    let tl = gtk::Label::builder().label(title).xalign(0.0).max_width_chars(26 * 98304 / gtk::Settings::default().map_or(98304, |s| s.gtk_xft_dpi()).max(98304)).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).natural_wrap_mode(gtk::NaturalWrapMode::None).lines(if gtk::Settings::default().is_some_and(|s| s.gtk_xft_dpi() > 98304) { 3 } else { 2 }).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["back-title"]).build();
     let sl = gtk::Label::builder().label(subtitle.unwrap_or("")).visible(subtitle.is_some_and(|s| !s.is_empty())).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["back-sub"]).build();
     let tb = gtk::Box::new(gtk::Orientation::Vertical, 0);
     tb.set_valign(gtk::Align::Center);
     tb.append(&tl);
     tb.append(&sl);
-    hb.pack_start(&tb);
+    hb.pack_start(&super::title_slot::Slot::around(&tb));
     for a in actions.iter().rev() {
         hb.pack_end(*a);
     }
@@ -177,7 +177,7 @@ pub fn when(unix: i64) -> String {
     let Ok(d) = gtk::glib::DateTime::from_unix_local(unix) else { return String::new() };
     let now = gtk::glib::DateTime::now_local().ok();
     let same_day = now.as_ref().is_some_and(|n| n.ymd() == d.ymd());
-    d.format(if same_day { "%H:%M" } else { "%e %b, %H:%M" }).map(|s| s.trim().to_string()).unwrap_or_default()
+    crate::i18n::format_date(&d, if same_day { "%H:%M" } else { "%e %b, %H:%M" })
 }
 
 
@@ -223,7 +223,8 @@ pub fn choice_row_asked(parent: &impl IsA<gtk::Widget>, title: &str, icon: Optio
     let value = gtk::Label::builder().css_classes(["ctrl-meta"]).wrap(true).justify(gtk::Justification::Right).xalign(1.0).max_width_chars(14).build();
     let cur = options.iter().find(|o| o.0 == selected).map(|o| o.1.clone()).unwrap_or_default();
     // "15 min" stays on one line; only a long value may take two.
-    let shown = |v: &str| if v.chars().count() <= 14 { v.replace(' ', "\u{a0}") } else { v.to_string() };
+    let large = gtk::Settings::default().is_some_and(|s| s.gtk_xft_dpi() > 98304 * 14 / 10);
+    let shown = move |v: &str| if v.chars().count() <= 14 && !large { v.replace(' ', "\u{a0}") } else { v.to_string() };
     value.set_label(&shown(&cur));
     r.add_suffix(&value);
     r.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
@@ -305,7 +306,7 @@ pub fn wide_button(icon_name: &str, text: &str, accent: bool, on: impl Fn() + 's
     // A long name takes a second line.
     let content = gtk::Box::builder().spacing(8).halign(gtk::Align::Center).build();
     content.append(&gtk::Image::from_icon_name(icon_name));
-    content.append(&gtk::Label::builder().label(text).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).justify(gtk::Justification::Center).build());
+    content.append(&gtk::Label::builder().label(text).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).natural_wrap_mode(gtk::NaturalWrapMode::None).justify(gtk::Justification::Center).build());
     let b = gtk::Button::builder().child(&content).css_classes([if accent { "accent-button" } else { "outline-button" }]).build();
     b.connect_clicked(move |_| on());
     b
@@ -430,7 +431,7 @@ pub fn message_view(icon_name: &str, title: &str, body: Option<&str>) -> gtk::Bo
     i.set_halign(gtk::Align::Center);
     i.set_size_request(64, 64);
     b.append(&i);
-    let tl = gtk::Label::builder().label(title).justify(gtk::Justification::Center).wrap(true).css_classes(["title-3"]).build();
+    let tl = gtk::Label::builder().label(title).justify(gtk::Justification::Center).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).css_classes(["title-3"]).build();
     b.append(&tl);
     if let Some(body) = body {
         b.append(&gtk::Label::builder().label(body).justify(gtk::Justification::Center).wrap(true).max_width_chars(36).css_classes(["dim-label"]).build());

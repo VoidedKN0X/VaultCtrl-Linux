@@ -411,7 +411,9 @@ impl Api {
                 Ok(())
             }
             Ok(_) => bail!("the server wants you to log in again"),
-            Err(e) if e.is::<Refused>() => Err(e.context("your session ended: log in again")),
+            // (A 400 or 401 without any words of the server's may be a proxy's or the Wi-Fi's page. It still counts as
+            // refused, which only makes logging out more careful.)
+            Err(e) if e.downcast_ref::<Refused>().is_some_and(|r| !r.0.starts_with("the server answered ")) => Err(e.context("your session ended: log in again")),
             // (Not reached, or a proxy's page: the login may still be good.)
             Err(e) => Err(e),
         }

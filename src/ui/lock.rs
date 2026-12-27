@@ -10,10 +10,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use adw::prelude::*;
-use gtk::{gio, glib};
+use gtk::glib;
 use zeroize::Zeroizing;
 
 pub use crate::data::away::expect_return;
+use crate::data::fprint::{self, Answer};
 use crate::data::{away, keys, prefs, store};
 use crate::i18n::{f, t};
 use crate::rt;
@@ -40,7 +41,7 @@ pub fn locked() {
     LOCKS.with(|l| l.set(l.get().wrapping_add(1)));
 }
 
-fn locks() -> u32 {
+pub fn locks() -> u32 {
     LOCKS.with(Cell::get)
 }
 
@@ -371,22 +372,12 @@ pub fn unlock_pin(w: &Window, pin: Zeroizing<String>, done: impl Fn(Option<Strin
     });
 }
 
-pub async fn unlock_fingerprint(w: &Window) -> Result<(), String> {
+/// Opens the vault after a match, asked for when it had been locked `at` times.
+async fn unlock_fingerprint(w: &Window, at: u32) -> Result<(), String> {
     let Some(s) = session(w) else { return Err(String::new()) };
-    let at = locks();
     let u = store::unlock_state();
     if u.only_password() {
         return Err(only_password_text(&u).into());
-    }
-    if fingers().await.as_deref() != Some(u.bio_fingers.as_str()) {
-        disable_fingerprint();
-        return Err(t("A fingerprint was added or removed. Unlock with your master password or PIN, then turn fingerprint unlock on again.").into());
-    }
-    if !verify_fingerprint().await {
-        return Err(t("Couldn't unlock with your fingerprint.").into());
-    }
-    if !still(w, &s) {
-        return Err(String::new());
     }
     let wrapped = u.bio_wrapped.clone();
     let key = rt::run(async move { tokio::task::spawn_blocking(move || store::unwrap_with(keys::BIOMETRIC, &wrapped)).await.ok().flatten() }).await;
@@ -434,23 +425,33 @@ pub fn disable_fingerprint() {
     });
 }
 
-/// Turns fingerprint unlock on after a fingerprint match.
-pub async fn enable_fingerprint(w: &Window) -> Result<(), String> {
+/// True while the page that shows now stays in front, with the same tab: a question to the reader belongs to that page, and
+/// ends with it.
+pub fn page_stays(win: &Window) -> impl Fn() -> bool + 'static {
+    let nav = win.nav().clone();
+    let (page, tab) = (nav.visible_page(), crate::ui::home::tab_name());
+    move || nav.visible_page() == page && crate::ui::home::tab_name() == tab
+}
+
+/// Turns fingerprint unlock on after a fingerprint match, asked for when the vault had been locked `at` times.
+pub async fn enable_fingerprint(w: &Window, at: u32) -> Result<(), String> {
     let s = session(w).ok_or_default()?;
     let user = s.user_key().ok_or_default()?;
-    if !fingerprint_available().await {
+    let (front, stays) = (w.widget().clone(), page_stays(w));
+    if !fprint::available().await {
         return Err(t("Set up a fingerprint on this phone first").into());
     }
-    if !verify_fingerprint().await {
-        return Err(t("Couldn't set up fingerprint unlock").into());
+    if fprint::ask(None, || locks() == at && front.is_active() && stays()).await != Answer::Match {
+        // (Locked meanwhile: nothing to say on the lock.)
+        return Err(if locks() == at { t("Couldn't set up fingerprint unlock").into() } else { String::new() });
+    }
+    // Without an answer about the fingers it stays off (an empty list would turn it off at the next lock).
+    let Some(fingers) = fprint::fingers().await.filter(|f| !f.is_empty()) else { return Err(t("Couldn't set up fingerprint unlock").into()) };
+    if !still(w, &s) || locks() != at {
+        return Err(String::new());
     }
     keys::delete(keys::BIOMETRIC);
     let wrapped = store::wrap_with(keys::BIOMETRIC, &user.to_bytes()).ok_or_else(|| t("Couldn't open the keyring.").to_string())?;
-    let fingers = fingers().await.unwrap_or_default();
-    if !still(w, &s) {
-        keys::delete(keys::BIOMETRIC);
-        return Err(String::new());
-    }
     store::update_unlock(|u| {
         u.bio_wrapped = wrapped;
         u.bio_fingers = fingers;
@@ -536,6 +537,9 @@ fn pin_pad(len: usize, submit: Rc<dyn Fn(Zeroizing<String>)>) -> (gtk::Box, gtk:
         let b = gtk::Button::builder().label(*k).css_classes(["pin-key"]).build();
         if *k == "⌫" {
             b.set_tooltip_text(Some(t("Delete")));
+            // (Read aloud as this, not as "⌫".)
+            b.reset_relation(gtk::AccessibleRelation::LabelledBy);
+            b.update_property(&[gtk::accessible::Property::Label(t("Delete"))]);
             b.add_css_class("flat");
         }
         let (pin, changed, k) = (pin.clone(), changed.clone(), k.to_string());
@@ -616,7 +620,7 @@ pub fn unlock_view(w: &Window, compact: bool) -> gtk::Box {
         root.append(&badge);
         root.append(&gtk::Label::builder().label("VKNXWORKS · CTRL").css_classes(["lock-brand"]).build());
     }
-    root.append(&gtk::Label::builder().label(t("Your vault is locked")).css_classes(["title-1"]).wrap(true).justify(gtk::Justification::Center).build());
+    root.append(&gtk::Label::builder().label(t("Your vault is locked")).css_classes(["title-1"]).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).justify(gtk::Justification::Center).build());
     let host = url::Url::parse(&a.urls.vault).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default();
     root.append(&gtk::Label::builder().label(format!("{} · {}", a.email, host)).css_classes(["ctrl-meta"]).wrap(true).justify(gtk::Justification::Center).build());
     let message = gtk::Label::builder().wrap(true).justify(gtk::Justification::Center).max_width_chars(32).css_classes(["dim-label"]).build();
@@ -629,7 +633,7 @@ pub fn unlock_view(w: &Window, compact: bool) -> gtk::Box {
         room.add_child(&message);
         room.set_visible_child(&message);
         for x in [crate::i18n::plural(4, "Wrong PIN. {n} try left.", "Wrong PIN. {n} tries left.", &[]), t("Touch the fingerprint sensor").to_string()] {
-            let l = gtk::Label::builder().label(&x).wrap(true).justify(gtk::Justification::Center).max_width_chars(32).accessible_role(gtk::AccessibleRole::Presentation).build();
+            let l = gtk::Label::builder().label(&x).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).justify(gtk::Justification::Center).max_width_chars(32).accessible_role(gtk::AccessibleRole::Presentation).build();
             l.update_state(&[gtk::accessible::State::Hidden(true)]);
             room.add_child(&l);
         }
@@ -756,36 +760,47 @@ pub fn unlock_view(w: &Window, compact: bool) -> gtk::Box {
     finger.set_child(Some(&adw::ButtonContent::builder().icon_name("auth-fingerprint-symbolic").label(t("Use fingerprint")).can_shrink(true).build()));
     let bio = store::fingerprint_allowed();
     finger.set_visible(bio);
-    let ask_finger: Rc<dyn Fn()> = {
-        let (w, finger, set_msg) = (w.clone(), finger.clone(), set_msg.clone());
-        Rc::new(move || {
-            if !finger.is_sensitive() || w.unlocked() {
-                return;
-            }
-            finger.set_sensitive(false);
-            set_msg(t("Touch the fingerprint sensor"), false);
-            let (w, finger, set_msg) = (w.clone(), finger.clone(), set_msg.clone());
-            rt::spawn_local(async move {
-                let r = unlock_fingerprint(&w).await;
-                finger.set_sensitive(true);
-                if let Err(e) = r {
-                    set_msg(&e, true);
-                    finger.set_visible(store::fingerprint_allowed());
+    if bio {
+        // Asked while this view shows in the window in front. (The button is held weakly: it holds this.)
+        let at = Rc::new(Cell::new(locks()));
+        let (say1, say2, m1) = (set_msg.clone(), set_msg.clone(), message.clone());
+        let (w, f1, f2, at2) = (w.clone(), finger.downgrade(), finger.downgrade(), at.clone());
+        let ask = fprint::offer(&root, fprint::Page {
+            fingers: Box::new(|| store::fingerprint_allowed().then(|| store::unlock_state().bio_fingers)),
+            asking: Box::new(move |on| {
+                if let Some(f) = f1.upgrade() {
+                    f.set_sensitive(!on);
                 }
-            });
-        })
-    };
-    {
-        let a = ask_finger.clone();
-        finger.connect_clicked(move |_| a());
-    }
-    if bio && !u.bio_wrapped.is_empty() {
-        // Offered straight away, once on screen.
-        let a = ask_finger.clone();
-        root.connect_map(move |_| {
-            let a = a.clone();
-            glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || a());
+                if on {
+                    at.set(locks());
+                    say1(t("Touch the fingerprint sensor"), false);
+                } else if m1.label() == t("Touch the fingerprint sensor") {
+                    say1("", false);
+                }
+            }),
+            answer: Box::new(move |a| {
+                let (w, f, say, at) = (w.clone(), f2.clone(), say2.clone(), at2.get());
+                rt::spawn_local(async move {
+                    let r = match a {
+                        _ if w.unlocked() => return,
+                        Answer::Match => unlock_fingerprint(&w, at).await,
+                        Answer::Changed => {
+                            disable_fingerprint();
+                            Err(t("A fingerprint was added or removed. Unlock with your master password or PIN, then turn fingerprint unlock on again.").into())
+                        }
+                        Answer::No => Err(t("Couldn't unlock with your fingerprint.").into()),
+                        Answer::Busy | Answer::Left => return,
+                    };
+                    if let Err(e) = r {
+                        say(&e, true);
+                        if let Some(f) = f.upgrade() {
+                            f.set_visible(store::fingerprint_allowed());
+                        }
+                    }
+                });
+            }),
         });
+        finger.connect_clicked(move |_| ask());
     } else if !u.bio_wrapped.is_empty() && !pin_ok && !u.only_password() {
         set_msg(t("Your master password is needed after the phone restarts and every 72 hours; then the fingerprint works again."), false);
     }
@@ -975,66 +990,6 @@ fn ask_password(w: &Window, body: &str, copy: bool, then: impl Fn(Option<Vault>)
     glib::idle_add_local_once(move || {
         entry.grab_focus();
     });
-}
-
-// ---------------------------------------------------------------------------------------- fprintd
-
-fn fprint_call(conn: &gio::DBusConnection, path: &str, iface: &str, method: &str, args: Option<&glib::Variant>) -> impl std::future::Future<Output = Result<glib::Variant, glib::Error>> {
-    conn.call_future(Some("net.reactivated.Fprint"), path, iface, method, args, None, gio::DBusCallFlags::NONE, 5000)
-}
-
-async fn device() -> Option<(gio::DBusConnection, String)> {
-    let conn = gio::bus_get_future(gio::BusType::System).await.ok()?;
-    let dev = fprint_call(&conn, "/net/reactivated/Fprint/Manager", "net.reactivated.Fprint.Manager", "GetDefaultDevice", None).await.ok()?;
-    let (path,) = dev.get::<(glib::variant::ObjectPath,)>()?;
-    Some((conn, path.as_str().to_string()))
-}
-
-/// The fingers enrolled for this user (sorted, comma-separated); None without fprintd or a reader.
-pub async fn fingers() -> Option<String> {
-    let (conn, path) = device().await?;
-    let user = glib::user_name().to_string_lossy().to_string();
-    let v = fprint_call(&conn, &path, "net.reactivated.Fprint.Device", "ListEnrolledFingers", Some(&(user,).to_variant())).await.ok();
-    let mut list: Vec<String> = v.and_then(|v| v.get::<(Vec<String>,)>()).map(|(l,)| l).unwrap_or_default();
-    list.sort();
-    Some(list.join(","))
-}
-
-pub async fn fingerprint_available() -> bool {
-    fingers().await.is_some_and(|f| !f.is_empty())
-}
-
-/// One fingerprint check through fprintd (net.reactivated.Fprint): true on a match.
-pub async fn verify_fingerprint() -> bool {
-    let Some((conn, path)) = device().await else { return false };
-    let iface = "net.reactivated.Fprint.Device";
-    let user = glib::user_name().to_string_lossy().to_string();
-    if fprint_call(&conn, &path, iface, "Claim", Some(&(user,).to_variant())).await.is_err() {
-        return false;
-    }
-    let (tx, rx) = async_channel::bounded::<bool>(1);
-    #[allow(deprecated)]
-    let sub = conn.signal_subscribe(Some("net.reactivated.Fprint"), Some(iface), Some("VerifyStatus"), Some(&path), None, gio::DBusSignalFlags::NONE, move |_, _, _, _, _, params| {
-        if let Some((result, done)) = params.get::<(String, bool)>() {
-            if done || result == "verify-match" {
-                let _ = tx.try_send(result == "verify-match");
-            }
-        }
-    });
-    let started = fprint_call(&conn, &path, iface, "VerifyStart", Some(&("any",).to_variant())).await.is_ok();
-    let ok = if started {
-        match futures_util::future::select(Box::pin(rx.recv()), Box::pin(glib::timeout_future_seconds(30))).await {
-            futures_util::future::Either::Left((Ok(v), _)) => v,
-            _ => false,
-        }
-    } else {
-        false
-    };
-    #[allow(deprecated)]
-    conn.signal_unsubscribe(sub);
-    let _ = fprint_call(&conn, &path, iface, "VerifyStop", None).await;
-    let _ = fprint_call(&conn, &path, iface, "Release", None).await;
-    ok
 }
 
 /// The text for the vault timeout setting.

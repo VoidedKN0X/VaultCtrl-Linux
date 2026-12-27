@@ -45,6 +45,8 @@ VaultCtrl is not made by or affiliated with Bitwarden Inc. or the Vaultwarden pr
 
 **Series features**: theme (System, Light, Dark, Black), colour from wallpaper (the phone's accent colour, on by default), reduce transparency, settings backup and restore (JSON, never your vault), You page, English, Dutch, French and German following the phone's language, launcher actions (Quick search, New login, Generator, Lock vault).
 
+**Short vibrations** when you switch tabs, flip a switch, copy something, make a new password in the generator or type your PIN; a firmer one after a wrong PIN. They follow the phone's own feedback setting (feedbackd): on silent nothing vibrates. The app has no switch of its own for them.
+
 ## Install
 
 **With apk (recommended).** Add the [Ctrl apk repository](https://github.com/VoidedKN0X/ctrl-apk) to the phone once (three commands, in its README), then:

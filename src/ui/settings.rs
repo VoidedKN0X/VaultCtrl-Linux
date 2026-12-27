@@ -20,7 +20,7 @@ fn ask_pin(w: &Window, done: impl Fn(bool) + 'static) {
     let again = gtk::PasswordEntry::builder().show_peek_icon(true).activates_default(true).placeholder_text(t("Repeat the PIN")).build();
     again.update_property(&[gtk::accessible::Property::Label(t("Repeat the PIN"))]);
     let restart = gtk::CheckButton::builder().active(prefs::load().pin_needs_password_on_restart).build();
-    restart.set_child(Some(&gtk::Label::builder().label(t("Ask for the master password after VaultCtrl restarts")).wrap(true).xalign(0.0).build()));
+    restart.set_child(Some(&gtk::Label::builder().label(t("Ask for the master password after VaultCtrl restarts")).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).xalign(0.0).build()));
     restart.update_property(&[gtk::accessible::Property::Label(t("Ask for the master password after VaultCtrl restarts"))]);
     let err = label("", &["error-text", "caption"]);
     err.set_visible(false);
@@ -155,12 +155,14 @@ fn security_group(w: &Window, p: &prefs::Prefs) -> adw::PreferencesGroup {
         // (A finger can be added with the phone's own PIN.)
         let (w3, w4) = (w2.clone(), w2.clone());
         let set = move || {
-            let w3 = w3.clone();
+            let (w3, at) = (w3.clone(), lock_ui::locks());
             rt::spawn_local(async move {
-                match lock_ui::enable_fingerprint(&w3).await {
+                match lock_ui::enable_fingerprint(&w3, at).await {
                     Ok(()) => w3.toast(t("Fingerprint unlock is on")),
                     Err(e) => {
-                        w3.toast(&e);
+                        if !e.is_empty() {
+                            w3.toast(&e);
+                        }
                         w3.changed(Changed::Prefs);
                     }
                 }
@@ -299,7 +301,7 @@ fn backup_group(w: &Window) -> adw::PreferencesGroup {
         let w3 = w2.clone();
         d.save(Some(w2.widget()), gio::Cancellable::NONE, move |r| {
             let Some(path) = r.ok().and_then(|f| f.path()) else { return };
-            match std::fs::write(&path, prefs::export()) {
+            match crate::data::save_as::write(&path, prefs::export().as_bytes()) {
                 Ok(()) => w3.toast(t("Settings saved")),
                 Err(e) => w3.toast(&crate::plain::cause(&e.to_string())),
             }
@@ -361,7 +363,10 @@ fn phosh_group(w: &Window) -> adw::PreferencesGroup {
     // bitwarden:// links bring Duo's answer back from the browser (as with the Bitwarden desktop app).
     let r = row(Some("insert-link-symbolic"), t("Open bitwarden:// links"), Some(if is_default_handler() { t("VaultCtrl opens them (Duo two-step login hands back to it)") } else { t("Needed for Duo two-step login") }));
     if !is_default_handler() {
-        let b = gtk::Button::builder().label(t("Use VaultCtrl")).css_classes(["pill-button"]).valign(gtk::Align::Center).build();
+        // (Two lines when there is no room for one: large text.)
+        let words = gtk::Label::builder().label(t("Use VaultCtrl")).justify(gtk::Justification::Center).build();
+        crate::ui::fit::line(&words, 240);
+        let b = gtk::Button::builder().child(&words).css_classes(["pill-button"]).valign(gtk::Align::Center).build();
         let (w2, r2) = (w.clone(), r.clone());
         b.connect_clicked(move |b| {
             let id = format!("{}.desktop", "com.vknxworks.VaultCtrl");
@@ -388,7 +393,9 @@ fn about_group() -> adw::PreferencesGroup {
 
 pub fn view(w: &Window) -> gtk::ScrolledWindow {
     let (sw, col) = page_column();
-    col.append(&gtk::Label::builder().label(t("Settings")).css_classes(["page-title"]).xalign(0.0).margin_start(4).margin_top(4).margin_bottom(4).build());
+    let title = gtk::Label::builder().label(t("Settings")).css_classes(["page-title"]).xalign(0.0).margin_start(4).margin_top(4).margin_bottom(4).build();
+    crate::ui::fit::number(&title, 44);
+    col.append(&title);
     let p = prefs::load();
     for g in [account_group(w), security_group(w, &p), vault_group(w, &p), appearance_group(w, &p), backup_group(w), phosh_group(w), about_group()] {
         g.set_margin_top(14);

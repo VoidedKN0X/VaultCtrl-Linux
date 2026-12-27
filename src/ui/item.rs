@@ -150,7 +150,7 @@ fn save_attachment(w: &Window, item_id: &str, att: &model::Attachment) {
         rt::spawn_local(async move {
             let r = rt::run(async move {
                 let data = s.download_attachment(&item_id, &att_id).await?;
-                std::fs::write(&path, &data[..])?;
+                crate::data::save_as::write(&path, &data[..])?;
                 Ok::<_, anyhow::Error>(())
             })
             .await;
