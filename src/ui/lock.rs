@@ -300,6 +300,7 @@ pub fn logged_in(w: &Window) {
 /// Unlock with the master password (slow KDF, off the main thread). `done(error)`.
 pub fn unlock_password(w: &Window, password: Zeroizing<String>, done: impl Fn(Option<String>) + 'static) {
     let Some(s) = session(w) else { return };
+    crate::data::guard::ask_again();
     let w = w.clone();
     rt::spawn_local(async move {
         let s2 = s.clone();
@@ -322,6 +323,7 @@ pub fn unlock_password(w: &Window, password: Zeroizing<String>, done: impl Fn(Op
 
 /// Unlock with the PIN. After 5 wrong PINs the master password is needed.
 pub fn unlock_pin(w: &Window, pin: Zeroizing<String>, done: impl Fn(Option<String>) + 'static) {
+    crate::data::guard::ask_again();
     // One PIN at a time, and none past the limit. The pad stays usable while a PIN is checked (⌫ and
     // a digit, OK or Enter send another one), so without this many PINs could be tried at once,
     // before the fifth wrong one is counted. A PIN sent meanwhile is dropped; the running check
@@ -380,6 +382,7 @@ async fn unlock_fingerprint(w: &Window, at: u32) -> Result<(), String> {
         return Err(only_password_text(&u).into());
     }
     let wrapped = u.bio_wrapped.clone();
+    crate::data::guard::ask_again();
     let key = rt::run(async move { tokio::task::spawn_blocking(move || store::unwrap_with(keys::BIOMETRIC, &wrapped)).await.ok().flatten() }).await;
     // The keyring may have taken its time: what allowed this finger must still hold.
     let now = store::unlock_state();
@@ -418,6 +421,7 @@ pub fn disable_pin() {
 }
 
 pub fn disable_fingerprint() {
+    crate::data::guard::ask_again();
     keys::delete(keys::BIOMETRIC);
     store::update_unlock(|u| {
         u.bio_wrapped.clear();
@@ -450,6 +454,7 @@ pub async fn enable_fingerprint(w: &Window, at: u32) -> Result<(), String> {
     if !still(w, &s) || locks() != at {
         return Err(String::new());
     }
+    crate::data::guard::ask_again();
     keys::delete(keys::BIOMETRIC);
     let wrapped = store::wrap_with(keys::BIOMETRIC, &user.to_bytes()).ok_or_else(|| t("Couldn't open the keyring.").to_string())?;
     store::update_unlock(|u| {
@@ -861,7 +866,11 @@ pub fn waiting_page() -> adw::NavigationPage {
 pub fn keyring_page(w: &Window) -> adw::NavigationPage {
     let b = message_view("dialog-warning-symbolic", t("Couldn't open the keyring"), Some(t("VaultCtrl seals its files with a key kept in the keyring (gnome-keyring). Unlock the keyring, then try again.")));
     let retry = gtk::Button::builder().label(t("Try again")).css_classes(["pill-button"]).halign(gtk::Align::Center).build();
-    retry.connect_clicked(|_| crate::restart_first_screen());
+    retry.connect_clicked(|_| {
+        // (Closed once, the keyring's own password prompt comes back when somebody asks for something that needs it.)
+        crate::data::guard::ask_again();
+        crate::restart_first_screen();
+    });
     b.append(&retry);
     let tv = adw::ToolbarView::new();
     tv.add_top_bar(&adw::HeaderBar::builder().show_title(false).build());

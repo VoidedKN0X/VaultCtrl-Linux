@@ -191,14 +191,21 @@ fn security_group(w: &Window, p: &prefs::Prefs) -> adw::PreferencesGroup {
     g.add(&choice_row_asked(w.widget(), t("Vault timeout"), Some("alarm-symbolic"), opts, &p.vault_timeout.to_string(), ask, move |v| {
         let secs: i64 = v.parse().unwrap_or(900);
         prefs::update(|p| p.vault_timeout = secs);
-        if secs == -2 {
-            w2.toast(t("The vault key is kept sealed in the keyring: anyone who can unlock this phone can open your vault."));
-        }
         // Make (or remove) the never-lock copy of the key now.
+        crate::data::guard::ask_again();
         if let (Some(s), true) = (w2.session(), secs == -2) {
             if let Some(k) = s.user_key() {
-                if let Some(wr) = store::wrap_with(crate::data::keys::AUTO, &k.to_bytes()) {
-                    store::update_unlock(|u| u.auto_wrapped = wr);
+                // (A new key each time: one the keyring can't give back stays in the way otherwise.)
+                crate::data::keys::delete(crate::data::keys::AUTO);
+                match store::wrap_with(crate::data::keys::AUTO, &k.to_bytes()) {
+                    Some(wr) => {
+                        store::update_unlock(|u| u.auto_wrapped = wr);
+                        w2.toast(t("The vault key is kept sealed in the keyring: anyone who can unlock this phone can open your vault."));
+                    }
+                    None => {
+                        store::update_unlock(|u| u.auto_wrapped.clear());
+                        w2.toast(t("Couldn't open the keyring."));
+                    }
                 }
             }
         } else if secs != -2 {

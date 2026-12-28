@@ -67,6 +67,7 @@ fn region_name(r: &str) -> &'static str {
 
 /// Logged in: keep the account, open the vault and sync.
 fn finish(w: &Window, p: &Pending, ok: LoginOk) -> Result<(), String> {
+    crate::data::guard::ask_again();
     let s = Session::from_login(p, ok, Arc::new(store::Sealed::new())).map_err(|e| crate::i18n::err(&e))?;
     prefs::update(|x| {
         x.last_email = p.email.clone();

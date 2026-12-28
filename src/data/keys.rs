@@ -69,14 +69,10 @@ pub fn get(kind: &'static str, create: bool) -> Option<[u8; 32]> {
     }
     let key = block(async move {
         // A keyring that didn't answer is never taken for "no key yet": making a new key then would
-        // replace the one everything on disk is sealed with.
-        if let Some(s) = keyring(kind, Secret::Get).await.ok()? {
+        // replace the one everything on disk is sealed with. Nor is an item that isn't a key of ours.
+        if let Some(s) = keyring(kind, Secret::GetKey).await.ok()? {
             let b = base64::engine::general_purpose::STANDARD.decode(&s).ok()?;
-            if b.len() == 32 {
-                let mut k = [0u8; 32];
-                k.copy_from_slice(&b);
-                return Some(k);
-            }
+            return <[u8; 32]>::try_from(b.as_slice()).ok();
         }
         if !create {
             return None;
@@ -84,8 +80,9 @@ pub fn get(kind: &'static str, create: bool) -> Option<[u8; 32]> {
         let mut k = [0u8; 32];
         rand::thread_rng().fill_bytes(&mut k);
         let v = base64::engine::general_purpose::STANDARD.encode(k);
-        keyring(kind, Secret::Put { label: label(kind), value: v.into_bytes() }).await.ok()?;
-        Some(k)
+        // Never in the place of one that is there, and only used once it reads back.
+        keyring(kind, Secret::PutNew { label: label(kind), value: v.clone().into_bytes() }).await.ok()?;
+        (keyring(kind, Secret::GetKey).await.ok()?.as_deref() == Some(v.as_bytes())).then_some(k)
     })?;
     if let Ok(mut c) = CACHE.lock() {
         c.get_or_insert_with(HashMap::new).insert(kind, key);
