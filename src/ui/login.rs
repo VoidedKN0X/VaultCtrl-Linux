@@ -349,7 +349,7 @@ fn two_factor_page(w: &Window, p: Arc<Pending>, providers: Vec<i32>, details: Va
     }
     let remember = gtk::Switch::builder().valign(gtk::Align::Center).build();
     let rem_row = hbox(12);
-    rem_row.append(&gtk::Label::builder().label(t("Remember me on this phone")).hexpand(true).xalign(0.0).build());
+    rem_row.append(&gtk::Label::builder().label(t("Remember me on this phone")).hexpand(true).xalign(0.0).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).build());
     rem_row.append(&remember);
     let code = gtk::Entry::builder().input_purpose(gtk::InputPurpose::Digits).activates_default(true).build();
     code.add_css_class("card");
