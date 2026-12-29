@@ -4,6 +4,10 @@ What changed in each release of VaultCtrl for Linux, newest first. Every release
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.VaultCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.23 (2026-12-29)
+
+When you set the vault timeout to "Never" and the keyring can't be opened, the message now also says that you still have to unlock at the next start. The symbol in the first card on the You page keeps its square; it was drawn stretched.
+
 ## v1.0.22 (2026-12-29)
 
 An item's page also scrolls when your finger starts on its text, such as a long note; before, that marked the text. A tap or click in a long note no longer makes the page jump. With a mouse you can still mark text. Scrolling by finger was tested on a PC with a simulated touch screen, not yet with a real finger on the phone.
