@@ -4,6 +4,10 @@ What changed in each release of VaultCtrl for Linux, newest first. Every release
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.VaultCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.21 (2026-12-29)
+
+"Match detection" of a website had a tick on every line; now only the option in use has one. A long note, SSH key or Send scrolls along while you type, and in a low window (the phone on its side, with the keyboard open) the tab bar steps aside, the vault's search field stands at the top, and the field you type in comes back into sight when you turn the phone. Pages that are drawn anew let go of their old rows. Tested on a PC with the phone's system and a stand-in for the server, at normal and double text size; a long note, "Match detection", and the update from 1.0.20 with PIN unlock, a new PIN and a restart were also checked on a Fairphone 6.
+
 ## v1.0.20 (2026-12-28)
 
 Vault timeout "Never": if the keyring doesn't take the key, the app now says so; before, it said nothing. Your vault then still opens with your master password. If you close the keyring's password prompt, it now comes up again when you try again; before, that only worked after a new start. Large text: long answers of a question and long lines take a second line instead of being cut off. A rare case in which the app wouldn't have opened is gone; it was found by reading the code and never seen in VaultCtrl. Tested on a PC with the phone's system, with a stand-in server and a stand-in keyring: "Never" with a keyring that works and one that refuses, the closed prompt, PIN off and on, logging out. On a Fairphone 6: the update from 1.0.19 with a PIN, with a new PIN and a restart. No real Bitwarden or Vaultwarden server was used.
