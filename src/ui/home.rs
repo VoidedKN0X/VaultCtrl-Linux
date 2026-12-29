@@ -126,6 +126,7 @@ pub fn page(w: &Window) -> adw::NavigationPage {
     let stack = adw::ViewStack::new();
     // (Else a title too long for one tab at large text makes all four wider than the screen.)
     stack.set_hhomogeneous(false);
+    stack.set_vhomogeneous(false);
     let vault_actions = hbox(8);
     vault_actions.append(&sync_button(w));
     vault_actions.append(&profile_button(w));
@@ -147,6 +148,7 @@ pub fn page(w: &Window) -> adw::NavigationPage {
     bar_blur.set_halign(gtk::Align::Center);
     bar_blur.set_valign(gtk::Align::End);
     overlay.add_overlay(&bar_blur);
+    crate::ui::room::bar(w.widget(), &bar_blur);
     // VAULTCTRL_TEST_FRAMES=<s> (test builds): measures scrolling under the bar.
     #[cfg(feature = "testhooks")]
     crate::ui::frametest::schedule(&stack, "VAULTCTRL_TEST_FRAMES");
