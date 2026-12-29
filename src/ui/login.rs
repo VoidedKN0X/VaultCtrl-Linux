@@ -385,7 +385,10 @@ fn two_factor_page(w: &Window, p: Arc<Pending>, providers: Vec<i32>, details: Va
         let (body, w, p, current, details, code, rem_row, err, go, set_err, submit, usable_sorted) = (body.clone(), w.clone(), p.clone(), current.clone(), details.clone(), code.clone(), rem_row.clone(), err.clone(), go.clone(), set_err.clone(), submit.clone(), usable_sorted.clone());
         let render2 = render.clone();
         Rc::new(move || {
-            clear(&body);
+            // (Not `clear`: the field, the switch and the button below are put back.)
+            while let Some(c) = body.first_child() {
+                body.remove(&c);
+            }
             set_err("");
             let prov = current.get();
             body.append(&label(provider_name(prov), &["title-3"]));

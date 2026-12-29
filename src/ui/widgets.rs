@@ -314,6 +314,7 @@ pub fn hbox(spacing: i32) -> gtk::Box {
 pub fn clear(b: &gtk::Box) {
     while let Some(c) = b.first_child() {
         b.remove(&c);
+        crate::ui::release::removed(&c);
     }
 }
 
@@ -386,6 +387,9 @@ pub fn popup_menu(anchor: &impl IsA<gtk::Widget>, items: Vec<Option<MenuItem>>) 
         row.append(&l);
         labels.push(l);
         let btn = gtk::Button::builder().child(&row).css_classes(["flat", "menu-entry"]).build();
+        if it.icon == "object-select-symbolic" {
+            btn.update_state(&[gtk::accessible::State::Selected(Some(true))]); // (The tick is a picture: a screen reader hears it here.)
+        }
         if it.danger {
             btn.add_css_class("danger");
         }
@@ -510,4 +514,59 @@ pub fn activates(row: &adw::ActionRow, w: &impl IsA<gtk::Widget>) {
             w.activate();
         }
     });
+}
+
+/// A text view without a scroller of its own only knows its own lines: while you type past the edge, its page stays where it
+/// is and you no longer see what you write. So after each change you make, the page follows the line with the cursor, if that
+/// is out of sight or under the floating tab bar.
+pub fn follows_cursor(view: &gtk::TextView) {
+    use gtk::prelude::*;
+    let (view, asked) = (view.downgrade(), std::rc::Rc::new(std::cell::Cell::new(false)));
+    let Some(buffer) = view.upgrade().map(|v| v.buffer()) else { return };
+    // (Typing, Enter, deleting and pasting; not a text the app puts in.)
+    buffer.connect_end_user_action(move |_| {
+        let Some(v) = view.upgrade().filter(|v| v.has_focus() && !asked.replace(true)) else { return };
+        // The text, and with it the page, gets its new height in the frames after this.
+        let (asked, height, frames) = (asked.clone(), std::cell::Cell::new(-1.0), std::cell::Cell::new(0));
+        v.add_tick_callback(move |v, _| {
+            frames.set(frames.get() + 1);
+            let page = v.ancestor(gtk::ScrolledWindow::static_type()).and_downcast::<gtk::ScrolledWindow>();
+            let upper = page.as_ref().map_or(0.0, |p| p.vadjustment().upper());
+            if frames.get() < 3 || (height.replace(upper) != upper && frames.get() < 12) {
+                return gtk::glib::ControlFlow::Continue;
+            }
+            asked.set(false);
+            if let Some(page) = page {
+                line_in_sight(v, &page);
+            }
+            gtk::glib::ControlFlow::Break
+        });
+    });
+}
+
+fn line_in_sight(v: &gtk::TextView, page: &gtk::ScrolledWindow) {
+    use gtk::prelude::*;
+    let line = v.cursor_locations(None).0;
+    let (x, y) = v.buffer_to_window_coords(gtk::TextWindowType::Widget, line.x(), line.y());
+    let at = |w: &gtk::Widget, x: i32, y: i32| v.compute_point(w, &gtk::graphene::Point::new(x as f32, y as f32));
+    let Some(top) = at(page.upcast_ref(), x, y).map(|p| f64::from(p.y())) else { return };
+    let (a, bottom) = (page.vadjustment(), top + f64::from(line.height()));
+    let room = a.page_size();
+    // The tab bar lies over the middle of the end of the page.
+    let covered = || {
+        let root = v.root()?.upcast::<gtk::Widget>();
+        let p = at(&root, v.width() / 2, y + line.height() / 2)?;
+        let on = root.pick(f64::from(p.x()), f64::from(p.y()), gtk::PickFlags::INSENSITIVE)?;
+        Some(on != *v.upcast_ref::<gtk::Widget>() && !on.is_ancestor(v) && !v.is_ancestor(&on))
+    };
+    let by = if top < 0.0 {
+        top - 8.0
+    } else if bottom > room {
+        bottom + 8.0 - room
+    } else if top > room / 2.0 && covered().unwrap_or(false) {
+        (bottom + 96.0 - room).clamp(0.0, top)
+    } else {
+        return;
+    };
+    a.set_value(a.value() + by);
 }

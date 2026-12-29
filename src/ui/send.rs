@@ -265,6 +265,7 @@ fn editor(w: &Window, s: Send) {
         let tv = gtk::TextView::builder().wrap_mode(gtk::WrapMode::WordChar).top_margin(12).bottom_margin(12).left_margin(14).right_margin(14).build();
         tv.buffer().set_text(&st.borrow().text);
         tv.set_size_request(-1, 120);
+        crate::ui::widgets::follows_cursor(&tv);
         {
             let st = st.clone();
             tv.buffer().connect_changed(move |b| {

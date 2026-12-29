@@ -205,7 +205,7 @@ pub fn open(w: &Window) {
         return;
     }
     // (Quick search has its own unlock: the lock over the main window leaves it alone.)
-    let win = crate::ui::cover::own(|| adw::Window::builder().title(t("Quick search")).default_width(400).default_height(640).width_request(360).height_request(140).application(w.app()).build());
+    let win = crate::ui::cover::own(|| adw::Window::builder().title(t("Quick search")).default_width(400).default_height(640).width_request(360).height_request(120).application(w.app()).build());
     let toasts = adw::ToastOverlay::new();
     let tv = adw::ToolbarView::new();
     let hb = adw::HeaderBar::builder().show_title(false).css_classes(["home-top"]).build();

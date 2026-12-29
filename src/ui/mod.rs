@@ -3,6 +3,7 @@
 #[allow(dead_code)]
 pub mod blurbar;
 pub mod calm;
+pub mod inview;
 pub mod room;
 pub mod release;
 #[cfg(feature = "testhooks")]

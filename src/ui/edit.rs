@@ -117,6 +117,7 @@ fn notes_view(it: &Shared) -> gtk::Box {
     tv.buffer().set_text(&it.borrow().notes);
     tv.add_css_class("notes-edit");
     tv.set_size_request(-1, 120);
+    crate::ui::widgets::follows_cursor(&tv);
     let it2 = it.clone();
     tv.buffer().connect_changed(move |buf| {
         let (s, e) = buf.bounds();
@@ -154,6 +155,7 @@ fn uris_section(w: &Window, it: &Shared) -> gtk::Box {
         Rc::new(move || {
             while let Some(c) = lb.first_child() {
                 lb.remove(&c);
+                crate::ui::release::removed(&c);
             }
             let n = it.borrow().login.uris.len();
             for i in 0..n {
@@ -176,8 +178,8 @@ fn uris_section(w: &Window, it: &Shared) -> gtk::Box {
                             .map(|(k, l)| {
                                 let it = it.clone();
                                 let cur = it.borrow().login.uris.get(i).and_then(|u| u.match_type).map(|x| x.to_string()).unwrap_or_default();
-                                let mark = if cur == k { format!("✓ {l}") } else { l };
-                                Some(MenuItem { icon: "object-select-symbolic", label: mark, danger: false, on: Rc::new(move || {
+                                // (Only the one in use has the tick; "" keeps its place free for the others.)
+                                Some(MenuItem { icon: if cur == k { "object-select-symbolic" } else { "" }, label: l, danger: false, on: Rc::new(move || {
                                     if let Some(x) = it.borrow_mut().login.uris.get_mut(i) {
                                         x.match_type = k.parse().ok();
                                     }
@@ -236,6 +238,7 @@ fn fields_section(it: &Shared) -> gtk::Box {
         Rc::new(move || {
             while let Some(c) = lb.first_child() {
                 lb.remove(&c);
+                crate::ui::release::removed(&c);
             }
             let n = it.borrow().fields.len();
             for i in 0..n {
@@ -353,6 +356,7 @@ fn ssh_section(it: &Shared) -> gtk::Box {
     let tv = gtk::TextView::builder().wrap_mode(gtk::WrapMode::Char).monospace(true).top_margin(12).bottom_margin(12).left_margin(14).right_margin(14).build();
     tv.buffer().set_text(&it.borrow().ssh.private_key);
     tv.set_size_request(-1, 110);
+    crate::ui::widgets::follows_cursor(&tv);
     let frame = gtk::Frame::builder().child(&tv).css_classes(["ctrl-card", "flush", "notes-frame"]).build();
     b.append(&label(t("Private key (OpenSSH format)"), &["field-caption"]));
     b.append(&frame);
@@ -566,6 +570,7 @@ fn editor(w: &Window, item: Item, collection: Option<String>) -> adw::Navigation
             Rc::new(move |org: &str| {
                 while let Some(c) = cols_box.first_child() {
                     cols_box.remove(&c);
+                    crate::ui::release::removed(&c);
                 }
                 for c in v.collections.iter().filter(|c| c.org_id == org && !c.read_only) {
                     let cb = gtk::CheckButton::builder().active(chosen.borrow().contains(&c.id)).build();
