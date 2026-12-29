@@ -30,6 +30,8 @@ pub mod targets;
 mod title_slot;
 pub mod vault;
 pub mod widgets;
+pub mod touchtext;
+pub mod stays;
 pub mod window;
 pub mod you;
 pub mod unreadable;

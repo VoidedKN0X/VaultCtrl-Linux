@@ -604,6 +604,8 @@ fn build(w: &Window, v: &Vault, it: &Item, col: &gtk::Box, copy: bool) {
 pub fn open_copied(w: &Window, v: &Vault, id: &str) {
     let Some(it) = v.items.iter().find(|i| i.id == id) else { return };
     let (sw, col) = page_column();
+    // A tap on a long note doesn't jump to its end.
+    crate::ui::stays::stays(&sw);
     col.set_spacing(4);
     build(w, v, it, &col, true);
     w.push(&sub_page(kind_name(it.kind), "copyitem", &sw, &[]));
@@ -613,6 +615,8 @@ pub fn open_copied(w: &Window, v: &Vault, id: &str) {
 pub fn open(w: &Window, id: &str) {
     let Some(it) = w.item(id) else { return };
     let (sw, col) = page_column();
+    // A tap on a long note doesn't jump to its end.
+    crate::ui::stays::stays(&sw);
     col.set_spacing(4);
     build(w, &w.vault(), &it, &col, false);
     let edit = square("document-edit-symbolic", t("Edit"));

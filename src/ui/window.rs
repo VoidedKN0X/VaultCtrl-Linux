@@ -80,6 +80,8 @@ impl Window {
         this.0.win.connect_is_active_notify(|_| crate::ui::lock::activity_changed());
         // Typing in a question goes on when the window gets lower or is turned (calm.rs).
         crate::ui::calm::dialogs(&this.0.win);
+        // A page scrolls by finger from a text that can be marked (touchtext.rs).
+        crate::ui::touchtext::install(&this.0.win);
         crate::ui::inview::pages(&this.0.win);
         crate::ui::release::watch(&this.0.win, &this.0.nav);
         CURRENT.with(|c| c.replace(Some(this.clone())));
