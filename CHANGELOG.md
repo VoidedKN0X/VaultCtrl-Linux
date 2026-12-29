@@ -4,6 +4,10 @@ What changed in each release of VaultCtrl for Linux, newest first. Every release
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.VaultCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.22 (2026-12-29)
+
+An item's page also scrolls when your finger starts on its text, such as a long note; before, that marked the text. A tap or click in a long note no longer makes the page jump. With a mouse you can still mark text. Scrolling by finger was tested on a PC with a simulated touch screen, not yet with a real finger on the phone.
+
 ## v1.0.21 (2026-12-29)
 
 "Match detection" of a website had a tick on every line; now only the option in use has one. A long note, SSH key or Send scrolls along while you type, and in a low window (the phone on its side, with the keyboard open) the tab bar steps aside, the vault's search field stands at the top, and the field you type in comes back into sight when you turn the phone. Pages that are drawn anew let go of their old rows. Tested on a PC with the phone's system and a stand-in for the server, at normal and double text size; a long note, "Match detection", and the update from 1.0.20 with PIN unlock, a new PIN and a restart were also checked on a Fairphone 6.
