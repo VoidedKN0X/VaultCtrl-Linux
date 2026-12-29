@@ -204,7 +204,7 @@ fn security_group(w: &Window, p: &prefs::Prefs) -> adw::PreferencesGroup {
                     }
                     None => {
                         store::update_unlock(|u| u.auto_wrapped.clear());
-                        w2.toast(t("Couldn't open the keyring."));
+                        w2.toast(t("Couldn't open the keyring. You still have to unlock at the next start."));
                     }
                 }
             }

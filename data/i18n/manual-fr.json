@@ -131,6 +131,7 @@
  "Couldn't download: {error}": "Téléchargement impossible : {error}",
  "Couldn't open the keyring": "Impossible d'ouvrir le trousseau",
  "Couldn't open the keyring.": "Impossible d'ouvrir le trousseau.",
+ "Couldn't open the keyring. You still have to unlock at the next start.": "Impossible d'ouvrir le trousseau. Il faudra déverrouiller au prochain démarrage.",
  "Couldn't save: {error}": "Enregistrement impossible : {error}",
  "Couldn't set up fingerprint unlock": "Impossible d'activer le déverrouillage par empreinte",
  "Couldn't sync: {error}": "Synchronisation impossible : {error}",

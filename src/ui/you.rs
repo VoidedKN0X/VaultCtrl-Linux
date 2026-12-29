@@ -21,7 +21,7 @@ pub fn page(w: &Window) -> adw::NavigationPage {
     card.set_margin_top(4);
     card.set_margin_bottom(10);
     card.set_margin_start(4);
-    let tile = gtk::Box::builder().css_classes(["avatar-tile"]).valign(gtk::Align::Center).build();
+    let tile = gtk::Box::builder().css_classes(["avatar-tile"]).hexpand(false).valign(gtk::Align::Center).build();
     let initial = a.email.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "V".into());
     tile.append(&gtk::Label::builder().label(initial).css_classes(["avatar-initials"]).hexpand(true).build());
     card.append(&tile);

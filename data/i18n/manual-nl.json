@@ -131,6 +131,7 @@
  "Couldn't download: {error}": "Downloaden mislukt: {error}",
  "Couldn't open the keyring": "Kan de sleutelbos niet openen",
  "Couldn't open the keyring.": "Kan de sleutelbos niet openen.",
+ "Couldn't open the keyring. You still have to unlock at the next start.": "Kan de sleutelbos niet openen. Bij de volgende start moet je ontgrendelen.",
  "Couldn't save: {error}": "Opslaan mislukt: {error}",
  "Couldn't set up fingerprint unlock": "Ontgrendelen met vingerafdruk instellen mislukt",
  "Couldn't sync: {error}": "Synchroniseren mislukt: {error}",

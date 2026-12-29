@@ -107,6 +107,7 @@
 "Couldn't download: {error}": "Herunterladen fehlgeschlagen: {error}",
 "Couldn't open the keyring": "Der Schlüsselbund lässt sich nicht öffnen",
 "Couldn't open the keyring.": "Der Schlüsselbund lässt sich nicht öffnen.",
+"Couldn't open the keyring. You still have to unlock at the next start.": "Der Schlüsselbund lässt sich nicht öffnen. Beim nächsten Start musst du entsperren.",
 "Couldn't save: {error}": "Speichern fehlgeschlagen: {error}",
 "Couldn't set up fingerprint unlock": "Entsperren per Fingerabdruck konnte nicht eingerichtet werden",
 "Couldn't sync: {error}": "Synchronisieren fehlgeschlagen: {error}",
