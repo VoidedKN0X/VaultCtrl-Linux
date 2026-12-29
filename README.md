@@ -85,7 +85,14 @@ the release notes, and check where it was built with the [GitHub CLI](https://cl
 
 ## Privacy
 
-VaultCtrl has no server of its own and no analytics. It only talks to the servers and services you set up or that the app is for, and sends your data, sign-ins and keys nowhere else.
+VaultCtrl has no server of its own and no analytics. It only talks to:
+
+- **your Bitwarden or Vaultwarden server**
+- **Have I Been Pwned** (api.pwnedpasswords.com), only when you check passwords: the first 5 characters
+  of each password's SHA-1
+- **the icon service**, only when you turn website icons on: it learns which websites are in your vault
+
+The links on the You page and the links you tap open in your browser.
 
 ## Security
 
