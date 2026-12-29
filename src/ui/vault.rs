@@ -498,6 +498,9 @@ pub fn view(w: &Window) -> gtk::ScrolledWindow {
     col.append(&head);
     let status = gtk::Label::builder().xalign(0.0).css_classes(["ctrl-meta"]).margin_start(4).build();
     col.append(&status);
+    // (With the keyboard open on a phone on its side the search field stands at the top.)
+    crate::ui::room::only_with(w.widget(), &head);
+    crate::ui::room::only_with(w.widget(), &status);
     let search = gtk::SearchEntry::builder().placeholder_text(t("Search the vault")).build();
     search.add_css_class("card");
     search.set_margin_top(12);
