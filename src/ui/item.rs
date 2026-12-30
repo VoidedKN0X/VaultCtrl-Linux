@@ -346,6 +346,7 @@ fn build(w: &Window, v: &Vault, it: &Item, col: &gtk::Box, copy: bool) {
     head.set_margin_top(6);
     let tile_img = icon(kind_icon(it.kind), 22, &["ctrl-tile-big"]);
     tile_img.set_size_request(48, 48);
+    tile_img.set_valign(gtk::Align::Center); // (Beside two lines of title it stays square.)
     head.append(&tile_img);
     let names = vbox(2);
     names.set_valign(gtk::Align::Center);
