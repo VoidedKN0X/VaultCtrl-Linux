@@ -254,6 +254,7 @@ fn editor(w: &Window, s: Send) {
     col.append(&section(t("Send"), &[]));
     let lb = list();
     let name = adw::EntryRow::builder().title(t("Name")).text(&st.borrow().name).build();
+    crate::ui::hint::fits(&name);
     {
         let st = st.clone();
         name.connect_changed(move |e| st.borrow_mut().name = e.text().to_string());
@@ -344,6 +345,7 @@ fn editor(w: &Window, s: Send) {
     }
     ol.append(&max);
     let pw = adw::PasswordEntryRow::builder().title(if st.borrow().has_password { t("New password (empty: keep it)") } else { t("Password (optional)") }).build();
+    crate::ui::hint::fits(&pw);
     {
         let password = password.clone();
         pw.connect_changed(move |e| {
@@ -352,6 +354,7 @@ fn editor(w: &Window, s: Send) {
     }
     ol.append(&pw);
     let notes = adw::EntryRow::builder().title(t("Private notes")).text(&st.borrow().notes).build();
+    crate::ui::hint::fits(&notes);
     {
         let st = st.clone();
         notes.connect_changed(move |e| st.borrow_mut().notes = e.text().to_string());

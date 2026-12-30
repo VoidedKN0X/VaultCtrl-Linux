@@ -1,6 +1,6 @@
 {
 "Waiting for the keyring": "Wachten op de sleutelbos",
-"VaultCtrl seals its files with a key kept in the phone's keyring (gnome-keyring), and it hasn't answered yet.": "VaultCtrl verzegelt zijn bestanden met een sleutel uit de sleutelbos van de telefoon (gnome-keyring), en die heeft nog niet geantwoord.",
+"VaultCtrl seals its files with a key kept in the phone's keyring, and it hasn't answered yet.": "VaultCtrl verzegelt zijn bestanden met een sleutel uit de sleutelbos van de telefoon, en die heeft nog niet geantwoord.",
 "the server says this vault is empty, and the offline copy can't be read now": "volgens de server is deze kluis leeg, en de offlinekopie kan nu niet gelezen worden",
 "Your server says this vault is empty": "Volgens je server is deze kluis leeg",
 "VaultCtrl still has the items from the last sync ({date}). If you didn't empty the vault yourself, the server may have lost its data.": "VaultCtrl heeft de items van de laatste synchronisatie ({date}) nog. Als je de kluis niet zelf hebt leeggemaakt, is de server misschien zijn gegevens kwijt.",
@@ -488,7 +488,7 @@
  "VaultCtrl is free and open source. Sponsor development on GitHub": "VaultCtrl is gratis en open source. Steun de ontwikkeling op GitHub",
  "VaultCtrl isn't made by or affiliated with Bitwarden Inc. or the Vaultwarden project. It speaks the Bitwarden client protocol.": "VaultCtrl is niet gemaakt door of verbonden aan Bitwarden Inc. of het Vaultwarden-project. Het spreekt het Bitwarden-clientprotocol.",
  "VaultCtrl opens them (Duo two-step login hands back to it)": "VaultCtrl opent ze (Duo-tweestapsaanmelding geeft terug aan VaultCtrl)",
- "VaultCtrl seals its files with a key kept in the keyring (gnome-keyring). Unlock the keyring, then try again.": "VaultCtrl verzegelt zijn bestanden met een sleutel uit de sleutelbos (gnome-keyring). Ontgrendel de sleutelbos en probeer opnieuw.",
+ "VaultCtrl seals its files with a key kept in the keyring. Unlock the keyring, then try again.": "VaultCtrl verzegelt zijn bestanden met een sleutel uit de sleutelbos. Ontgrendel de sleutelbos en probeer opnieuw.",
  "VaultCtrl {version} · VKNXWorks": "VaultCtrl {version} · VKNXWorks",
  "Verification code (TOTP)": "Verificatiecode (TOTP)",
  "Verification code copied": "Verificatiecode gekopieerd",

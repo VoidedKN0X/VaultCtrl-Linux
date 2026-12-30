@@ -582,6 +582,7 @@ pub fn popup_menu(anchor: &impl IsA<gtk::Widget>, items: Vec<Option<MenuItem>>) 
 /// A password entry with a show/hide button.
 pub fn password_entry(placeholder: &str) -> gtk::PasswordEntry {
     let e = gtk::PasswordEntry::builder().show_peek_icon(true).placeholder_text(placeholder).activates_default(true).build();
+    crate::ui::hint::fits(&e);
     e.update_property(&[gtk::accessible::Property::Label(placeholder)]);
     e
 }

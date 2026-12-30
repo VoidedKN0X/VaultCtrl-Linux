@@ -136,6 +136,7 @@ fn fill(q: &Rc<Quick>, w: &Window) {
         return;
     }
     let search = gtk::SearchEntry::builder().placeholder_text(t("Name, username or website")).build();
+    crate::ui::hint::fits(&search);
     search.add_css_class("card");
     search.set_margin_start(20);
     search.set_margin_end(20);

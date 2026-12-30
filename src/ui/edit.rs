@@ -22,6 +22,7 @@ type Shared = Rc<RefCell<Item>>;
 
 fn entry_row_bound(title: &str, value: &str, it: &Shared, set: impl Fn(&mut Item, String) + 'static) -> adw::EntryRow {
     let r = adw::EntryRow::builder().title(glib_escape(title)).text(value).build();
+    crate::ui::hint::fits(&r);
     let it = it.clone();
     r.connect_changed(move |e| set(&mut it.borrow_mut(), e.text().to_string()));
     r
@@ -29,6 +30,7 @@ fn entry_row_bound(title: &str, value: &str, it: &Shared, set: impl Fn(&mut Item
 
 fn password_row_bound(title: &str, value: &str, it: &Shared, set: impl Fn(&mut Item, String) + 'static) -> adw::PasswordEntryRow {
     let r = adw::PasswordEntryRow::builder().title(glib_escape(title)).text(value).build();
+    crate::ui::hint::fits(&r);
     let it = it.clone();
     r.connect_changed(move |e| set(&mut it.borrow_mut(), e.text().to_string()));
     r
@@ -167,6 +169,7 @@ fn uris_section(w: &Window, it: &Shared) -> gtk::Box {
             for i in 0..n {
                 let u = it.borrow().login.uris[i].clone();
                 let e = adw::EntryRow::builder().title(t("Website (URI)")).text(&u.uri).input_purpose(gtk::InputPurpose::Url).build();
+                crate::ui::hint::fits(&e);
                 {
                     let it = it.clone();
                     e.connect_changed(move |e| {
@@ -250,6 +253,7 @@ fn fields_section(it: &Shared) -> gtk::Box {
             for i in 0..n {
                 let fl = it.borrow().fields[i].clone();
                 let name = adw::EntryRow::builder().title(t("Field name")).text(&fl.name).build();
+                crate::ui::hint::fits(&name);
                 {
                     let it = it.clone();
                     name.connect_changed(move |e| {
@@ -274,6 +278,7 @@ fn fields_section(it: &Shared) -> gtk::Box {
                 match fl.kind {
                     1 => {
                         let v = adw::PasswordEntryRow::builder().title(t("Hidden value")).text(&fl.value).build();
+                        crate::ui::hint::fits(&v);
                         let it = it.clone();
                         v.connect_changed(move |e| {
                             if let Some(x) = it.borrow_mut().fields.get_mut(i) {
@@ -312,6 +317,7 @@ fn fields_section(it: &Shared) -> gtk::Box {
                     }
                     _ => {
                         let v = adw::EntryRow::builder().title(t("Value")).text(&fl.value).build();
+                        crate::ui::hint::fits(&v);
                         let it = it.clone();
                         v.connect_changed(move |e| {
                             if let Some(x) = it.borrow_mut().fields.get_mut(i) {
@@ -369,6 +375,7 @@ fn ssh_section(it: &Shared) -> gtk::Box {
     let lb = list();
     lb.set_margin_top(10);
     let public = adw::EntryRow::builder().title(t("Public key")).text(&it.borrow().ssh.public_key).build();
+    crate::ui::hint::fits(&public);
     let fp = adw::ActionRow::builder().title(t("Fingerprint")).subtitle(glib_escape(&it.borrow().ssh.fingerprint)).build();
     fp.add_css_class("property");
     lb.append(&public);

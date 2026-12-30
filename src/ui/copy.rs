@@ -102,6 +102,7 @@ fn items_page(w: &Window, mut v: Vault) -> adw::NavigationPage {
     let v = Rc::new(v);
     let (sw, col) = page_column();
     let search = gtk::SearchEntry::builder().placeholder_text(t("Search")).build();
+    crate::ui::hint::fits(&search);
     search.add_css_class("card");
     search.set_margin_top(4);
     col.append(&search);

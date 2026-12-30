@@ -16,8 +16,10 @@ use crate::ui::window::{Changed, Window};
 fn ask_pin(w: &Window, done: impl Fn(bool) + 'static) {
     let d = adw::AlertDialog::new(Some(t("Set a PIN")), Some(t("4 to 16 digits. The PIN unlocks VaultCtrl on this phone only; after 5 wrong PINs the master password is needed.")));
     let entry = gtk::PasswordEntry::builder().show_peek_icon(true).activates_default(true).placeholder_text(t("PIN")).build();
+    crate::ui::hint::fits(&entry);
     entry.update_property(&[gtk::accessible::Property::Label(t("PIN"))]);
     let again = gtk::PasswordEntry::builder().show_peek_icon(true).activates_default(true).placeholder_text(t("Repeat the PIN")).build();
+    crate::ui::hint::fits(&again);
     again.update_property(&[gtk::accessible::Property::Label(t("Repeat the PIN"))]);
     let restart = gtk::CheckButton::builder().active(prefs::load().pin_needs_password_on_restart).build();
     restart.set_child(Some(&gtk::Label::builder().label(t("Ask for the master password after VaultCtrl restarts")).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).xalign(0.0).build()));

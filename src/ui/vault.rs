@@ -279,6 +279,7 @@ impl Filter {
 pub fn list_page(w: &Window, title: &str, filter: Filter) -> adw::NavigationPage {
     let (sw, col) = page_column();
     let search = gtk::SearchEntry::builder().placeholder_text(t("Search")).build();
+    crate::ui::hint::fits(&search);
     search.add_css_class("card");
     search.set_margin_top(4);
     col.append(&search);
@@ -394,6 +395,7 @@ pub fn totp_widget(totp: &Totp) -> (gtk::Box, Rc<dyn Fn()>) {
 pub fn codes_page(w: &Window) -> adw::NavigationPage {
     let (sw, col) = page_column();
     let search = gtk::SearchEntry::builder().placeholder_text(t("Search")).build();
+    crate::ui::hint::fits(&search);
     search.add_css_class("card");
     col.append(&search);
     let holder = vbox(0);
@@ -502,6 +504,7 @@ pub fn view(w: &Window) -> gtk::ScrolledWindow {
     crate::ui::room::only_with(w.widget(), &head);
     crate::ui::room::only_with(w.widget(), &status);
     let search = gtk::SearchEntry::builder().placeholder_text(t("Search the vault")).build();
+    crate::ui::hint::fits(&search);
     search.add_css_class("card");
     search.set_margin_top(12);
     col.append(&search);

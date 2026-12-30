@@ -29,6 +29,7 @@ pub mod settings;
 pub mod targets;
 mod title_slot;
 pub mod vault;
+pub mod hint;
 pub mod widgets;
 pub mod touchtext;
 pub mod stays;

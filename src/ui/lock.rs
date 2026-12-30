@@ -880,7 +880,7 @@ pub fn page(w: &Window) -> adw::NavigationPage {
 
 /// While the keyring hasn't answered. Said only after a moment: mostly it's there before you can read it.
 pub fn waiting_page() -> adw::NavigationPage {
-    let b = message_view("system-lock-screen-symbolic", t("Waiting for the keyring"), Some(t("VaultCtrl seals its files with a key kept in the phone's keyring (gnome-keyring), and it hasn't answered yet.")));
+    let b = message_view("system-lock-screen-symbolic", t("Waiting for the keyring"), Some(t("VaultCtrl seals its files with a key kept in the phone's keyring, and it hasn't answered yet.")));
     b.set_visible(false);
     let weak = b.downgrade();
     glib::timeout_add_local_once(std::time::Duration::from_millis(600), move || {
@@ -896,7 +896,7 @@ pub fn waiting_page() -> adw::NavigationPage {
 
 /// The keyring couldn't be opened (VaultCtrl's files are sealed with a key kept there).
 pub fn keyring_page(w: &Window) -> adw::NavigationPage {
-    let b = message_view("dialog-warning-symbolic", t("Couldn't open the keyring"), Some(t("VaultCtrl seals its files with a key kept in the keyring (gnome-keyring). Unlock the keyring, then try again.")));
+    let b = message_view("dialog-warning-symbolic", t("Couldn't open the keyring"), Some(t("VaultCtrl seals its files with a key kept in the keyring. Unlock the keyring, then try again.")));
     let retry = gtk::Button::builder().label(t("Try again")).css_classes(["pill-button"]).halign(gtk::Align::Center).build();
     retry.connect_clicked(|_| {
         // (Closed once, the keyring's own password prompt comes back when somebody asks for something that needs it.)

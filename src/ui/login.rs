@@ -141,6 +141,7 @@ pub fn page(w: &Window) -> adw::NavigationPage {
 
     let region = Rc::new(RefCell::new(if p.last_region.is_empty() { "us".to_string() } else { p.last_region.clone() }));
     let server = gtk::Entry::builder().placeholder_text("https://vault.example.org").text(&p.last_server).input_purpose(gtk::InputPurpose::Url).build();
+    crate::ui::hint::fits(&server);
     server.add_css_class("card");
     let server_field = field(t("Server address"), &server, Some(t("Your Vaultwarden or self-hosted Bitwarden, as in the web vault's address.")));
     server_field.set_visible(region.borrow().as_str() == "self");
@@ -167,6 +168,7 @@ pub fn page(w: &Window) -> adw::NavigationPage {
     col.append(&host);
     col.append(&server_field);
     let email = gtk::Entry::builder().placeholder_text("alex@example.org").text(&p.last_email).input_purpose(gtk::InputPurpose::Email).build();
+    crate::ui::hint::fits(&email);
     email.add_css_class("card");
     col.append(&field(t("E-mail address"), &email, None));
     let pw = password_entry(t("Master password"));
@@ -262,6 +264,7 @@ fn api_key_sheet(w: &Window, region: &str, base: &str) {
     let col = column();
     col.append(&label(&f("Your personal API key from the web vault (Settings › Security › Keys) for {server}. The master password still decrypts your vault.", &[("server", &if region == "self" { base.to_string() } else { region_name(region).to_string() })]), &["dim-label"]));
     let id = gtk::Entry::builder().placeholder_text("user.…").build();
+    crate::ui::hint::fits(&id);
     id.add_css_class("card");
     col.append(&field("client_id", &id, None));
     let secret = password_entry("client_secret");
@@ -352,6 +355,7 @@ fn two_factor_page(w: &Window, p: Arc<Pending>, providers: Vec<i32>, details: Va
     rem_row.append(&gtk::Label::builder().label(t("Remember me on this phone")).hexpand(true).xalign(0.0).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).build());
     rem_row.append(&remember);
     let code = gtk::Entry::builder().input_purpose(gtk::InputPurpose::Digits).activates_default(true).build();
+    crate::ui::hint::fits(&code);
     code.add_css_class("card");
     let (err, set_err) = error_label();
     let go = primary(t("Continue"));
@@ -513,6 +517,7 @@ fn new_device_page(w: &Window, p: Arc<Pending>) -> adw::NavigationPage {
     col.append(&crate::ui::widgets::page_title(t("Verify it's you"), None));
     col.append(&label(&f("Bitwarden doesn't know this phone yet and e-mailed a code to {email}. Enter it to continue.", &[("email", &p.email)]), &["dim-label"]));
     let code = gtk::Entry::builder().input_purpose(gtk::InputPurpose::Digits).placeholder_text(t("Code")).build();
+    crate::ui::hint::fits(&code);
     code.add_css_class("card");
     col.append(&code);
     let (err, set_err) = error_label();

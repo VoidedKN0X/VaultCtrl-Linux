@@ -177,6 +177,7 @@ fn options_drawer(holder: &gtk::Box, opts: &Rc<RefCell<Options>>, changed: &Rc<d
             "passphrase" => {
                 lb.append(&spin_row(t("Number of words"), generator::MIN_WORDS as f64, generator::MAX_WORDS as f64, o.words, set(Box::new(|o, v| o.words = v))));
                 let sep = adw::EntryRow::builder().title(t("Word separator")).text(&o.separator).build();
+                crate::ui::hint::fits(&sep);
                 {
                     let (opts, changed) = (opts.clone(), changed.clone());
                     sep.connect_changed(move |e| {
@@ -203,6 +204,7 @@ fn options_drawer(holder: &gtk::Box, opts: &Rc<RefCell<Options>>, changed: &Rc<d
                 match o.username_kind.as_str() {
                     "plus" => {
                         let e = adw::EntryRow::builder().title(t("E-mail address")).text(&o.email).input_purpose(gtk::InputPurpose::Email).build();
+                        crate::ui::hint::fits(&e);
                         let (opts, changed) = (opts.clone(), changed.clone());
                         e.connect_changed(move |e| {
                             opts.borrow_mut().email = e.text().to_string();
@@ -212,6 +214,7 @@ fn options_drawer(holder: &gtk::Box, opts: &Rc<RefCell<Options>>, changed: &Rc<d
                     }
                     "catchall" => {
                         let e = adw::EntryRow::builder().title(t("Domain name")).text(&o.domain).input_purpose(gtk::InputPurpose::Url).build();
+                        crate::ui::hint::fits(&e);
                         let (opts, changed) = (opts.clone(), changed.clone());
                         e.connect_changed(move |e| {
                             opts.borrow_mut().domain = e.text().to_string();
