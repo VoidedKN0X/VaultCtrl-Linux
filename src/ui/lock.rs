@@ -511,8 +511,10 @@ fn shake(w: &impl IsA<gtk::Widget>) {
 fn to_top(dots: &gtk::Box) {
     if let Some(v) = dots.ancestor(gtk::Viewport::static_type()).and_downcast::<gtk::Viewport>() {
         v.set_scroll_to_focus(false);
+        // (With large text the message lies under the edge even then: as far down as the dots under it need.)
+        let end = v.child().and_then(|c| dots.compute_point(&c, &gtk::graphene::Point::new(0.0, dots.height() as f32 + 12.0)));
         if let Some(a) = v.vadjustment() {
-            a.set_value(0.0);
+            a.set_value(end.map_or(0.0, |p| (p.y() as f64 - a.page_size()).max(0.0)));
         }
     }
 }
