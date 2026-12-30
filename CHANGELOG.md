@@ -4,6 +4,10 @@ What changed in each release of VaultCtrl for Linux, newest first. Every release
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.VaultCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.25 (2026-12-30)
+
+With the phone on its side, the page for your PIN goes back to its top after a wrong PIN, so you see "Wrong PIN" or how long to wait. Before, that text stayed out of sight when you had scrolled down to the lower digits. When the phone asks for the keyring's password at the start, there is now time to type it: VaultCtrl waits and goes on by itself. Several lookups at once can no longer block each other (found by reading the code). The turning circle that shows VaultCtrl is busy is visible again. A picture with so many points that opening it could fill the phone's memory is left out. Checked on a Fairphone 6 with made-up data and a test build of the same code: updated from 1.0.24 with a PIN, PIN unlock turned off and on again with a new PIN, after a restart the old one is refused and the new one opens. On a PC with the phone's system: the lock page on its side at two text sizes with wrong PINs, the wait and the right PIN, the keyring's question at the start, the circle, a far too large icon beside ordinary ones, which still show, and 100 starts with and without a PIN. Not tried: turning the phone itself, a real finger.
+
 ## v1.0.24 (2026-12-30)
 
 **Fixed: every page fits the phone in very large text.** In German and French, the sign-in page and several others were wider than the phone, so part of them was off the screen. Verification codes stand under the name there, and long titles go on in the next line.
