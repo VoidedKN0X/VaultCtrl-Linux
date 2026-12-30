@@ -505,6 +505,18 @@ fn shake(w: &impl IsA<gtk::Widget>) {
     crate::app::haptic(crate::haptic::FIRM);
 }
 
+/// Back to where the text is: on its side the page is longer than the window, and who had scrolled down to the last digits
+/// saw neither the dots nor "Wrong PIN". (Once after a try and at a new step, never from the countdown: the page would go
+/// up every second.)
+fn to_top(dots: &gtk::Box) {
+    if let Some(v) = dots.ancestor(gtk::Viewport::static_type()).and_downcast::<gtk::Viewport>() {
+        v.set_scroll_to_focus(false);
+        if let Some(a) = v.vadjustment() {
+            a.set_value(0.0);
+        }
+    }
+}
+
 /// The PIN pad: digits, delete, and OK once long enough. `submit(pin)`.
 fn pin_pad(len: usize, submit: Rc<dyn Fn(Zeroizing<String>)>) -> (gtk::Box, gtk::Box, Rc<RefCell<Zeroizing<String>>>) {
     let root = vbox(14);
@@ -731,6 +743,7 @@ pub fn unlock_view(w: &Window, compact: bool) -> gtk::Box {
                     dots(dots_box, 0, pin_len);
                     if err.is_some() {
                         shake(dots_box);
+                        to_top(dots_box);
                     }
                 }
                 match err {

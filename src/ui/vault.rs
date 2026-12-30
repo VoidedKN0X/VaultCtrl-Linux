@@ -88,7 +88,7 @@ fn website_icon(w: &Window, host: &str, img: &gtk::Image) {
     rt::spawn_local(async move {
         let h2 = host.clone();
         let bytes = rt::run(async move { s.api.icon(&h2).await }).await.ok();
-        let tex = bytes.filter(|b| crate::jpegxl::opens(b)).and_then(|b| gdk::Texture::from_bytes(&glib::Bytes::from_owned(b)).ok());
+        let tex = bytes.filter(|b| crate::picsize::sent_opens(b)).and_then(|b| gdk::Texture::from_bytes(&glib::Bytes::from_owned(b)).ok());
         ICONS.with(|c| c.borrow_mut().insert(host.clone(), tex.clone()));
         for wr in WAITING.with(|wt| wt.borrow_mut().remove(&host)).unwrap_or_default() {
             if let (Some(i), Some(t)) = (wr.upgrade(), tex.as_ref()) {
