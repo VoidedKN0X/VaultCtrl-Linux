@@ -600,11 +600,26 @@ pub fn field(caption: &str, entry: &impl IsA<gtk::Widget>, hint: Option<&str>) -
     b
 }
 
+/// The top bar of a sheet: a long title goes over two lines (GTK's own cuts it off with "…").
+fn sheet_bar(title: &str) -> adw::HeaderBar {
+    let l = gtk::Label::builder().label(title).justify(gtk::Justification::Center).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).natural_wrap_mode(gtk::NaturalWrapMode::None).lines(2).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["heading"]).build();
+    adw::HeaderBar::builder().title_widget(&super::title_slot::Slot::around(&l)).build()
+}
+
+/// How wide a sheet asks to be: 520, or the window where that's narrower. (Its height is measured at this width: at 520
+/// on a phone the text took fewer lines than on the page, and the last line stood on the edge of the screen.)
+fn sheet_width(parent: &impl IsA<gtk::Widget>) -> i32 {
+    match parent.as_ref().root().map_or(0, |r| r.width()) {
+        w if w > 0 => w.min(520),
+        _ => 520,
+    }
+}
+
 /// A bottom sheet (adw::Dialog) with a header bar and [child].
 pub fn sheet(parent: &impl IsA<gtk::Widget>, title: &str, child: &impl IsA<gtk::Widget>) -> adw::Dialog {
-    let d = adw::Dialog::builder().content_width(520).title(title).build();
+    let d = adw::Dialog::builder().content_width(sheet_width(parent)).title(title).build();
     let tv = adw::ToolbarView::new();
-    tv.add_top_bar(&adw::HeaderBar::new());
+    tv.add_top_bar(&sheet_bar(title));
     let sc = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).propagate_natural_height(true).min_content_height(160).max_content_height(640).child(child).build();
     tv.set_content(Some(&sc));
     d.set_child(Some(&tv));
