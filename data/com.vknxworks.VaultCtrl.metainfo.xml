@@ -90,6 +90,12 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.0.24" date="2026-12-30">
+      <description>
+        <p>In German and French, the sign-in page and several others were wider than the phone, so part of them was off the screen. Verification codes stand under the name there, and long titles go on in the next line.</p>
+      </description>
+      <url type="details">https://github.com/VoidedKN0X/VaultCtrl-Linux/releases/tag/v1.0.24</url>
+    </release>
     <release version="1.0.23" date="2026-12-29">
       <description>
         <p>When you set the vault timeout to "Never" and the keyring can't be opened, the message now also says that you still have to unlock at the next start. The symbol in the first card on the You page keeps its square; it was drawn stretched.</p>

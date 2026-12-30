@@ -4,6 +4,18 @@ What changed in each release of VaultCtrl for Linux, newest first. Every release
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.VaultCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.24 (2026-12-30)
+
+**Fixed: every page fits the phone in very large text.** In German and French, the sign-in page and several others were wider than the phone, so part of them was off the screen. Verification codes stand under the name there, and long titles go on in the next line.
+
+**The PIN page on its side** starts at its beginning; before, it opened scrolled to its end. With a keyboard, Tab and the arrow keys still bring the buttons into view.
+
+**Website icons** in JPEG XL and drawings (SVG) are no longer opened: a damaged one could keep the phone busy without end. The usual sign stands there instead. Icons in PNG, JPEG and WebP work as before.
+
+Nothing changed in how your vault is stored, unlocked or synced.
+
+Tested on a PC with the phone's system, with a made-up vault and server: 20 pages, the sign-in, two-step and new-device pages in German and French in very large text, pages with long names in normal and very large text; damaged JPEG XL files as website icons; the PIN page and the master password page upright, turned and opened on its side; 100 starts locked and 100 with the lock off. On a Fairphone 6, with the same made-up vault: the update from 1.0.23 with a PIN, a wrong and the right PIN, five starts while locked. Not tried: a real Bitwarden or Vaultwarden server, the phone's fingerprint reader.
+
 ## v1.0.23 (2026-12-29)
 
 When you set the vault timeout to "Never" and the keyring can't be opened, the message now also says that you still have to unlock at the next start. The symbol in the first card on the You page keeps its square; it was drawn stretched.
