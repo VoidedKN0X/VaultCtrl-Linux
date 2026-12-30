@@ -176,7 +176,7 @@ pub fn page(w: &Window) -> adw::NavigationPage {
     col.append(&err);
     let go = primary(t("Log in"));
     col.append(&go);
-    let spinner = gtk::Spinner::builder().halign(gtk::Align::Center).visible(false).build();
+    let spinner = adw::Spinner::builder().width_request(28).height_request(28).halign(gtk::Align::Center).visible(false).build();
     col.append(&spinner);
     let api_key = gtk::Button::builder().label(t("Log in with an API key")).css_classes(["flat"]).halign(gtk::Align::Center).build();
     crate::ui::widgets::two_lines(&api_key);
@@ -207,7 +207,6 @@ pub fn page(w: &Window) -> adw::NavigationPage {
             set_err("");
             go.set_sensitive(false);
             spinner.set_visible(true);
-            spinner.start();
             let (w, go, spinner, busy, set_err, pw) = (w.clone(), go.clone(), spinner.clone(), busy.clone(), set_err.clone(), pw.clone());
             rt::spawn_local(async move {
                 let id = device_id();
@@ -228,7 +227,6 @@ pub fn page(w: &Window) -> adw::NavigationPage {
                 .await;
                 busy.set(false);
                 go.set_sensitive(true);
-                spinner.stop();
                 spinner.set_visible(false);
                 match r {
                     Ok((p, res)) => {
