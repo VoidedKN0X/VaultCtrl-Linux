@@ -101,6 +101,12 @@ fn combo_row(title: &str, options: &[(String, String)], selected: &str, on: impl
     let r = adw::ComboRow::builder().title(title).use_markup(false).model(&model).build();
     let idx = options.iter().position(|o| o.0 == selected).unwrap_or(0);
     r.set_selected(idx as u32);
+    // Large text: the chosen one below the title; beside it a few letters were left of it.
+    r.set_use_subtitle(crate::ui::widgets::large_text());
+    // (The row itself fills it in only when another one is chosen, not for the first of the list.)
+    if let Some(o) = options.get(idx).filter(|_| crate::ui::widgets::large_text()) {
+        r.set_subtitle(&o.1);
+    }
     let keys: Vec<String> = options.iter().map(|o| o.0.clone()).collect();
     r.connect_selected_notify(move |r| {
         if let Some(k) = keys.get(r.selected() as usize) {

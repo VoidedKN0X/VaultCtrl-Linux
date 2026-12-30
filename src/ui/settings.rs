@@ -372,7 +372,7 @@ fn phosh_group(w: &Window) -> adw::PreferencesGroup {
     if !is_default_handler() {
         // (Two lines when there is no room for one: large text.)
         // (From the start: also before this tab is opened it would make the others wider than the screen.)
-        let words = gtk::Label::builder().label(t("Use VaultCtrl")).justify(gtk::Justification::Center).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).natural_wrap_mode(gtk::NaturalWrapMode::None).build();
+        let words = gtk::Label::builder().label(t("Use VaultCtrl")).justify(gtk::Justification::Center).wrap(true).wrap_mode(gtk::pango::WrapMode::Word).natural_wrap_mode(gtk::NaturalWrapMode::None).build();
         let b = gtk::Button::builder().child(&words).css_classes(["pill-button"]).valign(gtk::Align::Center).build();
         let (w2, r2) = (w.clone(), r.clone());
         b.connect_clicked(move |b| {

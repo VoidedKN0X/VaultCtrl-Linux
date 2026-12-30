@@ -65,15 +65,53 @@ pub fn secondary(label: &str) -> gtk::Button {
     gtk::Button::builder().child(&gtk::Label::builder().label(label).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).justify(gtk::Justification::Center).build()).css_classes(["outline-button"]).build()
 }
 
+/// Smaller letters when the widest word of `l` is wider than `room`.
+pub fn word_fits(l: &gtk::Label, room: i32) {
+    l.set_attributes(None);
+    l.set_wrap_mode(gtk::pango::WrapMode::Word);
+    let mut scale = 1.0;
+    for _ in 0..3 {
+        let word = l.measure(gtk::Orientation::Horizontal, -1).0;
+        if word <= room || room <= 0 {
+            break;
+        }
+        scale = f64::max(scale * room as f64 / word as f64 * 0.98, 0.65);
+        let small = gtk::pango::AttrList::new();
+        small.insert(gtk::pango::AttrFloat::new_scale(scale));
+        l.set_attributes(Some(&small));
+    }
+    l.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+}
+
+/// The name in the tab bar's pill: smaller letters when the bar, with the icons beside it, would be wider than the window.
+pub fn tab_fits(bar: &gtk::Box, name: &gtk::Label) {
+    let bar = bar.downgrade();
+    crate::ui::fit::when_sized(name, move |l, width| {
+        let Some(bar) = bar.upgrade() else { return };
+        l.set_attributes(None);
+        l.set_ellipsize(gtk::pango::EllipsizeMode::None);
+        let wide = |w: &gtk::Widget| w.measure(gtk::Orientation::Horizontal, -1).0;
+        word_fits(l, width - 16 - (wide(bar.upcast_ref()) - wide(l.upcast_ref())));
+        l.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    });
+}
+
 /// A row of pill buttons, one of them chosen (Quick save, send mode).
 pub fn segment(options: &[(&str, String)], selected: &str, on_pick: impl Fn(&str) + 'static) -> gtk::Box {
     // Each part as wide as its name needs and the rest shared out: with equal widths "Wachtwoordzin"
     // and "Gebruikersnaam" were cut although "Wachtwoord" next to them had room to spare.
     let b = gtk::Box::builder().homogeneous(false).spacing(4).css_classes(["ctrl-segment"]).build();
-    // Three long names (Dutch, French) don't fit a phone's width at the usual size: a little smaller
-    // then, instead of two of them cut off with "…".
-    if options.len() >= 3 && options.iter().map(|(_, l)| l.chars().count()).sum::<usize>() as i32 > 34 * 98304 / gtk::Settings::default().map_or(98304, |s| s.gtk_xft_dpi()).max(98304) {
-        b.add_css_class("tight");
+    let dpi = gtk::Settings::default().map_or(98304, |s| s.gtk_xft_dpi()).max(98304);
+    if options.iter().map(|(_, l)| l.chars().count()).sum::<usize>() as i32 > 34 * 98304 / dpi {
+        if dpi > 98304 {
+            // Large text: one below the other; side by side their letters got too small to read.
+            b.set_orientation(gtk::Orientation::Vertical);
+            b.add_css_class("below");
+        } else if options.len() >= 3 {
+            // Three long names (Dutch, French) don't fit a phone's width at the usual size: a little smaller
+            // then, instead of two of them cut off with "…".
+            b.add_css_class("tight");
+        }
     }
     let on_pick = std::rc::Rc::new(on_pick);
     let mut first: Option<gtk::ToggleButton> = None;
@@ -375,7 +413,7 @@ pub fn choice_row_asked(parent: &impl IsA<gtk::Widget>, title: &str, icon: Optio
     let large = large_text();
     let shown = move |v: &str| if v.chars().count() <= 14 && !large { v.replace(' ', "\u{a0}") } else { v.to_string() };
     value.set_label(&shown(&cur));
-    r.add_suffix(&value);
+    add_end(&r, &value);
     r.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
     r.set_activatable(true);
     let (ask, on) = (std::rc::Rc::new(ask), std::rc::Rc::new(on));
