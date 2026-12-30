@@ -371,8 +371,8 @@ fn phosh_group(w: &Window) -> adw::PreferencesGroup {
     let r = row(Some("insert-link-symbolic"), t("Open bitwarden:// links"), Some(if is_default_handler() { t("VaultCtrl opens them (Duo two-step login hands back to it)") } else { t("Needed for Duo two-step login") }));
     if !is_default_handler() {
         // (Two lines when there is no room for one: large text.)
-        let words = gtk::Label::builder().label(t("Use VaultCtrl")).justify(gtk::Justification::Center).build();
-        crate::ui::fit::line(&words, 240);
+        // (From the start: also before this tab is opened it would make the others wider than the screen.)
+        let words = gtk::Label::builder().label(t("Use VaultCtrl")).justify(gtk::Justification::Center).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).natural_wrap_mode(gtk::NaturalWrapMode::None).build();
         let b = gtk::Button::builder().child(&words).css_classes(["pill-button"]).valign(gtk::Align::Center).build();
         let (w2, r2) = (w.clone(), r.clone());
         b.connect_clicked(move |b| {
@@ -385,7 +385,7 @@ fn phosh_group(w: &Window) -> adw::PreferencesGroup {
                 _ => w2.toast(t("Install VaultCtrl with its install.sh first")),
             }
         });
-        r.add_suffix(&b);
+        crate::ui::widgets::add_end(&r, &b);
     }
     g.add(&r);
     g
@@ -400,8 +400,10 @@ fn about_group() -> adw::PreferencesGroup {
 
 pub fn view(w: &Window) -> gtk::ScrolledWindow {
     let (sw, col) = page_column();
-    let title = gtk::Label::builder().label(t("Settings")).css_classes(["page-title"]).xalign(0.0).margin_start(4).margin_top(4).margin_bottom(4).build();
-    crate::ui::fit::number(&title, 44);
+    let title = crate::ui::widgets::page_title(t("Settings"), None);
+    title.set_margin_start(4);
+    title.set_margin_top(4);
+    title.set_margin_bottom(4);
     col.append(&title);
     let p = prefs::load();
     for g in [account_group(w), security_group(w, &p), vault_group(w, &p), appearance_group(w, &p), backup_group(w), phosh_group(w), about_group()] {

@@ -55,6 +55,7 @@ fn report_page(w: &Window, title: &str, ids: Vec<(String, String)>) -> adw::Navi
             if let Some(it) = v.items.iter().find(|i| &i.id == id) {
                 let r = item_row(w, it);
                 r.set_subtitle(&glib_escape(why));
+                r.set_subtitle_lines(0);
                 lb.append(&r);
             }
         }

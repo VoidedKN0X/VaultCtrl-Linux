@@ -65,7 +65,6 @@ pub fn view(w: &Window) -> gtk::ScrolledWindow {
     let (sw, col) = page_column();
     let head = hbox(8);
     head.set_margin_top(4);
-    head.append(&gtk::Label::builder().label(t("Send")).css_classes(["page-title"]).xalign(0.0).hexpand(true).build());
     let add = gtk::Button::builder().css_classes(["pill-button"]).valign(gtk::Align::Center).build();
     add.set_child(Some(&adw::ButtonContent::builder().icon_name("list-add-symbolic").label(t("New")).can_shrink(true).build()));
     {
@@ -75,6 +74,7 @@ pub fn view(w: &Window) -> gtk::ScrolledWindow {
             popup_menu(b, vec![Some(item("text-x-generic-symbolic", t("Text"), move || editor(&w1, new_send(0)))), Some(item("mail-attachment-symbolic", t("File"), move || editor(&w2, new_send(1))))]);
         });
     }
+    head.append(&crate::ui::widgets::page_title(t("Send"), Some(add.upcast_ref())));
     head.append(&add);
     col.append(&head);
     col.append(&label(t("Share a text or a file through an end-to-end encrypted link that deletes itself."), &["dim-label"]));

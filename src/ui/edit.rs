@@ -393,7 +393,8 @@ fn ssh_section(it: &Shared) -> gtk::Box {
         });
     }
     let gen_btn = gtk::Button::builder().css_classes(["flat"]).halign(gtk::Align::Start).margin_top(6).build();
-    gen_btn.set_child(Some(&adw::ButtonContent::builder().icon_name("view-refresh-symbolic").label(t("Generate a new Ed25519 key")).can_shrink(true).build()));
+    gen_btn.set_child(Some(&adw::ButtonContent::builder().icon_name("view-refresh-symbolic").label(t("Generate a new Ed25519 key")).build()));
+    crate::ui::fit::button(&gen_btn);
     {
         let tv = tv.clone();
         gen_btn.connect_clicked(move |_| {

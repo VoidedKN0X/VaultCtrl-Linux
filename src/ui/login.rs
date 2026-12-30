@@ -135,7 +135,7 @@ pub fn page(w: &Window) -> adw::NavigationPage {
     tile.set_halign(gtk::Align::Start);
     tile.set_size_request(64, 64);
     hero.append(&tile);
-    hero.append(&label(t("Log in"), &["page-title"]));
+    hero.append(&crate::ui::widgets::page_title(t("Log in"), None));
     hero.append(&label(t("Your Bitwarden or Vaultwarden account. Everything is encrypted and decrypted on this phone; your master password never leaves it."), &["dim-label"]));
     col.append(&hero);
 
@@ -179,6 +179,7 @@ pub fn page(w: &Window) -> adw::NavigationPage {
     let spinner = gtk::Spinner::builder().halign(gtk::Align::Center).visible(false).build();
     col.append(&spinner);
     let api_key = gtk::Button::builder().label(t("Log in with an API key")).css_classes(["flat"]).halign(gtk::Align::Center).build();
+    crate::ui::widgets::two_lines(&api_key);
     col.append(&api_key);
     col.append(&label(t("Passkey, SSO and \"log in with device\" logins aren't available in VaultCtrl: use your master password."), &["caption", "dim-label"]));
 
@@ -328,7 +329,7 @@ fn supported(p: i32) -> bool {
 
 fn two_factor_page(w: &Window, p: Arc<Pending>, providers: Vec<i32>, details: Value) -> adw::NavigationPage {
     let col = column();
-    col.append(&label(t("Two-step login"), &["page-title"]));
+    col.append(&crate::ui::widgets::page_title(t("Two-step login"), None));
     let usable: Vec<i32> = providers.iter().copied().filter(|x| supported(*x)).collect();
     // The order the Bitwarden apps prefer: Duo, YubiKey, authenticator, e-mail.
     let rank = |x: i32| match x {
@@ -399,6 +400,7 @@ fn two_factor_page(w: &Window, p: Arc<Pending>, providers: Vec<i32>, details: Va
                     let to = field_str(&d, "Email").unwrap_or_default();
                     body.append(&label(&f("Enter the code sent to {email}.", &[("email", &to)]), &["dim-label"]));
                     let again = gtk::Button::builder().label(t("Send the code again")).css_classes(["flat"]).halign(gtk::Align::Start).build();
+                    crate::ui::widgets::two_lines(&again);
                     let send: Rc<dyn Fn(bool)> = {
                         let (p, set_err) = (p.clone(), set_err.clone());
                         Rc::new(move |loud: bool| {
@@ -445,6 +447,7 @@ fn two_factor_page(w: &Window, p: Arc<Pending>, providers: Vec<i32>, details: Va
             body.append(&go);
             if usable_sorted.len() > 1 {
                 let other = gtk::Button::builder().label(t("Use another method")).css_classes(["flat"]).halign(gtk::Align::Center).build();
+                crate::ui::widgets::two_lines(&other);
                 let (current, list, r3) = (current.clone(), usable_sorted.clone(), render2.clone());
                 let w2 = w.clone();
                 other.connect_clicked(move |b| {
@@ -509,7 +512,7 @@ fn providers_unsupported(details: &Value) -> Vec<&'static str> {
 
 fn new_device_page(w: &Window, p: Arc<Pending>) -> adw::NavigationPage {
     let col = column();
-    col.append(&label(t("Verify it's you"), &["page-title"]));
+    col.append(&crate::ui::widgets::page_title(t("Verify it's you"), None));
     col.append(&label(&f("Bitwarden doesn't know this phone yet and e-mailed a code to {email}. Enter it to continue.", &[("email", &p.email)]), &["dim-label"]));
     let code = gtk::Entry::builder().input_purpose(gtk::InputPurpose::Digits).placeholder_text(t("Code")).build();
     code.add_css_class("card");
@@ -519,6 +522,7 @@ fn new_device_page(w: &Window, p: Arc<Pending>) -> adw::NavigationPage {
     let go = primary(t("Continue"));
     col.append(&go);
     let again = gtk::Button::builder().label(t("Send the code again")).css_classes(["flat"]).halign(gtk::Align::Center).build();
+    crate::ui::widgets::two_lines(&again);
     col.append(&again);
     {
         let (p, set_err) = (p.clone(), set_err.clone());

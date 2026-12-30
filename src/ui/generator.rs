@@ -281,12 +281,12 @@ pub fn view(w: &Window) -> gtk::ScrolledWindow {
     let (sw, col) = page_column();
     let head = hbox(8);
     head.set_margin_top(4);
-    head.append(&gtk::Label::builder().label(t("Generator")).css_classes(["page-title"]).xalign(0.0).hexpand(true).build());
     let hist = square("document-open-recent-symbolic", t("Generator history"));
     {
         let w = w.clone();
         hist.connect_clicked(move |_| history_sheet(&w));
     }
+    head.append(&crate::ui::widgets::page_title(t("Generator"), Some(hist.upcast_ref())));
     head.append(&hist);
     col.append(&head);
     col.append(&build(w, None, None));

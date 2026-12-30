@@ -12,7 +12,7 @@ use crate::i18n::t;
 /// Mono, upper-case section label ("NEARBY DEVICES"), with optional widgets at the end.
 pub fn section(text: &str, trailing: &[&gtk::Widget]) -> gtk::Box {
     let b = gtk::Box::builder().spacing(6).margin_start(16).margin_end(4).margin_top(18).margin_bottom(8).build();
-    let l = gtk::Label::builder().label(text.to_uppercase()).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["ctrl-label"]).build();
+    let l = gtk::Label::builder().label(text.to_uppercase()).xalign(0.0).hexpand(true).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).css_classes(["ctrl-label"]).build();
     b.append(&l);
     for w in trailing {
         b.append(*w);
@@ -107,6 +107,105 @@ pub fn page_column() -> (gtk::ScrolledWindow, gtk::Box) {
     (sw, col)
 }
 
+/// Up to three lines at large text, two else, then "…". A word that alone is wider than the room gets smaller letters first,
+/// and breaks only when they'd be too small.
+fn fit_title(l: &gtk::Label, room: i32) {
+    use gtk::pango::{AttrFloat, AttrList, EllipsizeMode, WrapMode};
+    l.set_attributes(None);
+    if room <= 0 {
+        return;
+    }
+    l.set_lines(if gtk::Settings::default().is_some_and(|s| s.gtk_xft_dpi() > 98304) { 3 } else { 2 });
+    l.set_ellipsize(EllipsizeMode::None);
+    l.set_wrap_mode(WrapMode::Word);
+    let mut scale = 1.0;
+    for _ in 0..3 {
+        let word = l.measure(gtk::Orientation::Horizontal, -1).0;
+        if word <= room {
+            break;
+        }
+        scale = f64::max(scale * room as f64 / word as f64 * 0.98, 0.65);
+        let small = AttrList::new();
+        small.insert(AttrFloat::new_scale(scale));
+        l.set_attributes(Some(&small));
+    }
+    l.set_wrap_mode(WrapMode::WordChar);
+    l.set_ellipsize(EllipsizeMode::End);
+}
+
+/// The title of a top bar keeps to the room that the bar's buttons leave ([fit_title]).
+pub fn title_fits(title: &gtk::Label, bar: &adw::HeaderBar) {
+    // (The bar's own padding, and the gaps between what stands in it.)
+    fn beside(l: &gtk::Label, bar: &adw::HeaderBar) -> i32 {
+        fn walk(w: &gtk::Widget, title: &gtk::Widget) -> i32 {
+            if w == title || !w.is_visible() {
+                return 0;
+            }
+            if w.is::<gtk::Button>() || w.is::<gtk::MenuButton>() {
+                return w.measure(gtk::Orientation::Horizontal, -1).1 + 7;
+            }
+            let (mut sum, mut c) = (0, w.first_child());
+            while let Some(x) = c {
+                sum += walk(&x, title);
+                c = x.next_sibling();
+            }
+            sum
+        }
+        walk(bar.upcast_ref(), l.upcast_ref()) + 52
+    }
+    let b = bar.downgrade();
+    let again = move |l: &gtk::Label, width: i32| {
+        if let Some(b) = b.upgrade().filter(|_| width > 0) {
+            fit_title(l, width - beside(l, &b));
+        }
+    };
+    let b2 = again.clone();
+    crate::ui::fit::when_sized(title, move |l, width| again(l, width));
+    title.connect_label_notify(move |l| {
+        if l.is_mapped() {
+            b2(l, l.root().map_or(0, |r| r.width()));
+        }
+    });
+}
+
+/// A text button takes two lines when there is no room for one (large text), in the middle.
+pub fn two_lines(b: &gtk::Button) {
+    crate::ui::fit::button(b);
+    if let Some(l) = b.child().and_downcast::<gtk::Label>() {
+        l.set_justify(gtk::Justification::Center);
+    }
+}
+
+/// The big title of a tab. `beside`: the button next to it.
+pub fn page_title(text: &str, beside: Option<&gtk::Widget>) -> gtk::Label {
+    // (Wraps from the start: a tab that wasn't opened yet asks for its whole width too, and made the others wider than the screen.)
+    let l = gtk::Label::builder().label(text).css_classes(["page-title"]).xalign(0.0).hexpand(true).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).natural_wrap_mode(gtk::NaturalWrapMode::None).build();
+    let beside = beside.map(|b| b.downgrade());
+    // (The margins of the page and of the title; the gap before the button.)
+    crate::ui::fit::when_sized(&l, move |l, width| fit_title(l, width - 46 - beside.as_ref().and_then(|b| b.upgrade()).map_or(0, |b| b.measure(gtk::Orientation::Horizontal, -1).1 + 8)));
+    l
+}
+
+/// Text at more than 1.4 times the size.
+pub fn large_text() -> bool {
+    gtk::Settings::default().is_some_and(|s| s.gtk_xft_dpi() > 98304 * 14 / 10)
+}
+
+/// `end` at the end of row `r`; with large text below its words: beside it these had room for a few letters only.
+pub fn add_end(r: &adw::ActionRow, end: &impl IsA<gtk::Widget>) {
+    let mut c = r.child().filter(|_| large_text()).and_then(|b| b.first_child());
+    while let Some(x) = c {
+        c = x.next_sibling();
+        if let Some(words) = x.downcast_ref::<gtk::Box>().filter(|x| x.has_css_class("title")) {
+            end.set_halign(gtk::Align::Start);
+            end.set_margin_top(4);
+            words.append(end);
+            return;
+        }
+    }
+    r.add_suffix(end);
+}
+
 /// A sub screen's top bar (CtrlBackBar, as in FilesCtrl): a 44 square back button, then the title in
 /// bold on the left with an optional mono subtitle under it, and actions on the right.
 pub fn back_bar(title: &str, subtitle: Option<&str>, actions: &[&gtk::Widget]) -> (adw::HeaderBar, gtk::Label, gtk::Label) {
@@ -123,8 +222,15 @@ pub fn back_bar(title: &str, subtitle: Option<&str>, actions: &[&gtk::Widget]) -
     tb.append(&sl);
     hb.pack_start(&super::title_slot::Slot::around(&tb));
     for a in actions.iter().rev() {
+        // (Large text: "Save" in smaller letters, it left the title no room for a whole word.)
+        if let Some(l) = a.first_child().and_downcast::<gtk::Label>().filter(|_| large_text()) {
+            let small = gtk::pango::AttrList::new();
+            small.insert(gtk::pango::AttrFloat::new_scale(0.7));
+            l.set_attributes(Some(&small));
+        }
         hb.pack_end(*a);
     }
+    title_fits(&tl, &hb);
     (hb, tl, sl)
 }
 
@@ -208,10 +314,28 @@ pub fn when(unix: i64) -> String {
 
 
 /// A settings group (SettingsKit.Group): mono upper-case label, the rows in a 28px card, a footer.
+/// A long heading goes over two lines (GTK's own cuts it off with "…").
+fn wrap_title(w: &gtk::Widget) {
+    let mut c = w.first_child();
+    while let Some(ch) = c {
+        match ch.downcast_ref::<gtk::Label>() {
+            Some(l) if l.has_css_class("heading") => {
+                l.set_ellipsize(gtk::pango::EllipsizeMode::None);
+                l.set_wrap(true);
+                l.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+            }
+            Some(_) => {}
+            None => wrap_title(&ch),
+        }
+        c = ch.next_sibling();
+    }
+}
+
 pub fn group(title: Option<&str>, footer: Option<&str>) -> adw::PreferencesGroup {
     let g = adw::PreferencesGroup::new();
     if let Some(t) = title {
         g.set_title(&glib_escape(&t.to_uppercase()));
+        wrap_title(g.upcast_ref());
     }
     g.add_css_class("ctrl-group");
     if let Some(f) = footer {
@@ -248,7 +372,7 @@ pub fn choice_row_asked(parent: &impl IsA<gtk::Widget>, title: &str, icon: Optio
     let value = gtk::Label::builder().css_classes(["ctrl-meta"]).wrap(true).justify(gtk::Justification::Right).xalign(1.0).max_width_chars(14).build();
     let cur = options.iter().find(|o| o.0 == selected).map(|o| o.1.clone()).unwrap_or_default();
     // "15 min" stays on one line; only a long value may take two.
-    let large = gtk::Settings::default().is_some_and(|s| s.gtk_xft_dpi() > 98304 * 14 / 10);
+    let large = large_text();
     let shown = move |v: &str| if v.chars().count() <= 14 && !large { v.replace(' ', "\u{a0}") } else { v.to_string() };
     value.set_label(&shown(&cur));
     r.add_suffix(&value);

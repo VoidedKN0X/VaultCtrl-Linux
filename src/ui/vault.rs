@@ -88,7 +88,7 @@ fn website_icon(w: &Window, host: &str, img: &gtk::Image) {
     rt::spawn_local(async move {
         let h2 = host.clone();
         let bytes = rt::run(async move { s.api.icon(&h2).await }).await.ok();
-        let tex = bytes.and_then(|b| gdk::Texture::from_bytes(&glib::Bytes::from_owned(b)).ok());
+        let tex = bytes.filter(|b| crate::jpegxl::opens(b)).and_then(|b| gdk::Texture::from_bytes(&glib::Bytes::from_owned(b)).ok());
         ICONS.with(|c| c.borrow_mut().insert(host.clone(), tex.clone()));
         for wr in WAITING.with(|wt| wt.borrow_mut().remove(&host)).unwrap_or_default() {
             if let (Some(i), Some(t)) = (wr.upgrade(), tex.as_ref()) {
@@ -414,7 +414,7 @@ pub fn codes_page(w: &Window) -> adw::NavigationPage {
                 r.add_prefix(&item_tile(&w, it));
                 let (tw, _) = totp_widget(&tp);
                 tw.set_valign(gtk::Align::Center);
-                r.add_suffix(&tw);
+                crate::ui::widgets::add_end(&r, &tw);
                 let (w2, it2) = (w.clone(), it.clone());
                 r.connect_activated(move |_| {
                     if let Some(tp) = Totp::parse(&it2.login.totp) {
@@ -487,13 +487,13 @@ pub fn view(w: &Window) -> gtk::ScrolledWindow {
     let (sw, col) = page_column();
     let head = hbox(8);
     head.set_margin_top(4);
-    head.append(&gtk::Label::builder().label(t("Vault")).css_classes(["page-title"]).xalign(0.0).hexpand(true).build());
     let add = gtk::Button::builder().css_classes(["pill-button"]).valign(gtk::Align::Center).build();
     add.set_child(Some(&adw::ButtonContent::builder().icon_name("list-add-symbolic").label(t("New")).can_shrink(true).build()));
     {
         let w = w.clone();
         add.connect_clicked(move |b| new_item_menu(&w, b));
     }
+    head.append(&crate::ui::widgets::page_title(t("Vault"), Some(add.upcast_ref())));
     head.append(&add);
     col.append(&head);
     let status = gtk::Label::builder().xalign(0.0).css_classes(["ctrl-meta"]).margin_start(4).build();

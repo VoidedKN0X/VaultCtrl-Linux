@@ -29,6 +29,7 @@ mod haptic;
 mod i18n;
 #[allow(dead_code)]
 mod intact;
+mod jpegxl;
 mod rt;
 mod theme;
 mod ui;

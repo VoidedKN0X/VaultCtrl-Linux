@@ -381,7 +381,7 @@ fn build(w: &Window, v: &Vault, it: &Item, col: &gtk::Box, copy: bool) {
                     r.add_css_class("property");
                     let (tw, _) = totp_widget(&tp);
                     tw.set_valign(gtk::Align::Center);
-                    r.add_suffix(&tw);
+                    crate::ui::widgets::add_end(&r, &tw);
                     let copy = gtk::Button::builder().icon_name("edit-copy-symbolic").tooltip_text(t("Copy")).css_classes(["flat", "circular"]).valign(gtk::Align::Center).build();
                     let (w2, it2) = (w.clone(), it.clone());
                     copy.connect_clicked(move |_| {

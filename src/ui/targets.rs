@@ -117,7 +117,7 @@ pub fn run(w: &Window) {
     #[cfg(feature = "testhooks")]
     {
         let mut steps: Vec<crate::ui::soak::Step> = vec![];
-        for t in ["tab:vault", "new:1", "tab:send", "edit:GitHub", "tab:generator", "new:3", "tab:settings", "new:4", "you", "health", "folders", "codes", "trash", "quick", "item:GitHub", "list:1", "item:Steam", "settings-end"] {
+        for t in ["tab:vault", "new:1", "tab:send", "edit:GitHub", "tab:generator", "new:3", "tab:settings", "new:4", "you", "health", "folders", "codes", "trash", "quick", "item:GitHub", "list:1", "item:Steam", "settings-end", "new:2", "new:5"] {
             let w = w.clone();
             steps.push((t, std::rc::Rc::new(move || open_target(&w, t))));
         }

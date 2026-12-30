@@ -578,7 +578,7 @@ fn pin_pad(len: usize, submit: Rc<dyn Fn(Zeroizing<String>)>) -> (gtk::Box, gtk:
     // A keyboard works too.
     let key = gtk::EventControllerKey::new();
     {
-        let (pin, changed, ok) = (pin.clone(), changed.clone(), ok.clone());
+        let (pin, changed, ok, pad) = (pin.clone(), changed.clone(), ok.clone(), root.downgrade());
         key.connect_key_pressed(move |_, k, _, _| {
             if let Some(c) = k.to_unicode().filter(|c| c.is_ascii_digit()) {
                 if pin.borrow().len() < PIN_MAX {
@@ -596,10 +596,25 @@ fn pin_pad(len: usize, submit: Rc<dyn Fn(Zeroizing<String>)>) -> (gtk::Box, gtk:
                 ok.emit_clicked();
                 return glib::Propagation::Stop;
             }
+            use gtk::gdk::Key;
+            if matches!(k, Key::Tab | Key::ISO_Left_Tab | Key::Up | Key::Down | Key::Left | Key::Right) {
+                if let Some(v) = pad.upgrade().and_then(|p| p.ancestor(gtk::Viewport::static_type())).and_downcast::<gtk::Viewport>() {
+                    v.set_scroll_to_focus(true);
+                }
+            }
             glib::Propagation::Proceed
         });
     }
     root.add_controller(key);
+    // Opened on its side the page went to its end: it had followed the focus, which is on the whole pad. The title and the dots
+    // were out of sight. (The first Tab or arrow key makes it follow again; the master password's field is always followed.)
+    let follow = |r: &gtk::Box, on: bool| {
+        if let Some(v) = r.ancestor(gtk::Viewport::static_type()).and_downcast::<gtk::Viewport>() {
+            v.set_scroll_to_focus(on);
+        }
+    };
+    root.connect_map(move |r| follow(r, false));
+    root.connect_unmap(move |r| follow(r, true));
     root.set_focusable(true);
     root.connect_map(|r| {
         let r = r.clone();
@@ -735,7 +750,9 @@ pub fn unlock_view(w: &Window, compact: bool) -> gtk::Box {
     }
     stack.add_named(&pad_holder, Some("pin"));
     let use_pw = gtk::Button::builder().label(t("Use master password")).css_classes(["flat"]).halign(gtk::Align::Center).build();
+    crate::ui::widgets::two_lines(&use_pw);
     let use_pin = gtk::Button::builder().label(t("Use PIN")).css_classes(["flat"]).halign(gtk::Align::Center).build();
+    crate::ui::widgets::two_lines(&use_pin);
     let pin_ok = store::pin_available();
     stack.set_visible_child_name(if pin_ok { "pin" } else { "password" });
     use_pw.set_visible(pin_ok);
