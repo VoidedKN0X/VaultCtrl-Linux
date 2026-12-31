@@ -4,6 +4,16 @@ What changed in each release of VaultCtrl for Linux, newest first. Every release
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.VaultCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.27 (2026-12-31)
+
+**Fixed: Send.** Editing a Send twice without leaving its page put the values from before the first edit back. The editor now also shows the expiration date a Send has.
+
+**Fixed: the word separator in the generator.** The field kept a longer text and used only its first letter. It now holds one character, and a new one takes its place.
+
+**Security: when the encryption key of the account is changed on another device,** the app locks at the next sync, says so, and asks for the master password. The PIN and the fingerprint have to be set up again. Nothing is saved with the old key any more. A sync that ends while the vault is being locked no longer opens it again.
+
+Checked on a PC with the phone's system, a stand-in server and a made-up account: the five kinds of items, custom fields, cards, folders, Sends, the generator and the settings, saved and still there after a restart; an attachment added and saved again as the same file; a changed encryption key with the right and a wrong password, in German at twice the text size on a screen of 360 points. On a Fairphone 6: updated from the last version with a PIN, a wrong and the right PIN, five starts. Not tried: a real server with a real key change.
+
 ## v1.0.26 (2026-12-30)
 
 With large text, the grey hint in an empty field, the open tab's name, the three kinds in the generator and the chosen value in lists (item type, folder, user name type) are whole and readable; before, they were cut off or in very small letters. The words of the "Use VaultCtrl" button are no longer broken in the middle. The title of a sheet is whole and its last line no longer stands on the edge of the screen. Checked on a Fairphone 6 with made-up data and a test build of the same code: updated from 1.0.25 with a PIN, PIN changed, after a restart the old one is refused and the new one opens, the generator's kinds tapped and a hint seen in an empty field. On a PC with the phone's system: these pages in German, French and Dutch at up to twice the text size, a type chosen from the list, and 100 starts open and locked. Not tried: turning the phone itself, a real finger.
