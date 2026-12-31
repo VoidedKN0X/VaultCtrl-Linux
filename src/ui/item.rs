@@ -154,11 +154,15 @@ pub fn humanize(key: &str) -> String {
 
 fn save_attachment(w: &Window, item_id: &str, att: &model::Attachment) {
     let (w, item_id, att_id, name) = (w.clone(), item_id.to_string(), att.id.clone(), att.file_name.clone());
+    let at = crate::ui::lock::locks();
     crate::ui::lock::expect_return();
     let d = gtk::FileDialog::builder().title(t("Save attachment")).initial_name(&name).modal(true).build();
     let parent = w.widget().clone();
     d.save(Some(&parent), gio::Cancellable::NONE, move |r| {
         let Some(path) = r.ok().and_then(|f| f.path()) else { return };
+        if w.locked_since(at) {
+            return;
+        }
         let Some(s) = w.session() else { return };
         w.toast(t("Downloading…"));
         let w = w.clone();
@@ -179,11 +183,15 @@ fn save_attachment(w: &Window, item_id: &str, att: &model::Attachment) {
 
 fn add_attachment(w: &Window, item_id: &str) {
     let (w, item_id) = (w.clone(), item_id.to_string());
+    let at = crate::ui::lock::locks();
     crate::ui::lock::expect_return();
     let d = gtk::FileDialog::builder().title(t("Add attachment")).modal(true).build();
     let parent = w.widget().clone();
     d.open(Some(&parent), gio::Cancellable::NONE, move |r| {
         let Some(path) = r.ok().and_then(|f| f.path()) else { return };
+        if w.locked_since(at) {
+            return;
+        }
         let Some(s) = w.session() else { return };
         let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "attachment".into());
         match std::fs::metadata(&path) {

@@ -310,9 +310,12 @@ fn editor(w: &Window, s: Send) {
             pick.clone().connect_activated(move |_| {
                 crate::ui::lock::expect_return();
                 let d = gtk::FileDialog::builder().title(t("Choose a file")).modal(true).build();
-                let (w2, file, pick, st) = (w.clone(), file.clone(), pick.clone(), st.clone());
+                let (w2, file, pick, st, at) = (w.clone(), file.clone(), pick.clone(), st.clone(), crate::ui::lock::locks());
                 d.open(Some(w.widget()), gio::Cancellable::NONE, move |r| {
                     let Some(path) = r.ok().and_then(|f| f.path()) else { return };
+                    if w2.locked_since(at) {
+                        return;
+                    }
                     match std::fs::metadata(&path) {
                         Ok(m) if m.len() > 100 * 1024 * 1024 => {
                             w2.toast(t("Files can be at most 100 MB"));

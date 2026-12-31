@@ -55,8 +55,18 @@ fn timeout_ms() -> Option<i64> {
     (secs >= 0).then_some(secs as i64 * 1000)
 }
 
+/// VaultCtrl's window or its quick search. Not GTK's file window (where the phone has no portal for it).
 fn any_window_active() -> bool {
-    crate::app::get().is_some_and(|a| a.windows().iter().any(|w| w.is_active()))
+    crate::app::get().is_some_and(|a| a.windows().iter().any(|w| w.is_active() && !is_file_window(w)))
+}
+
+fn is_file_window(w: &gtk::Window) -> bool {
+    !w.is::<adw::ApplicationWindow>() && !w.is::<adw::Window>()
+}
+
+/// Whether GTK's own file window (or its question) is `so`.
+fn file_window(so: impl Fn(&gtk::Window) -> bool) -> bool {
+    gtk::Window::toplevels().iter::<gtk::Widget>().flatten().any(|o| o.downcast::<gtk::Window>().is_ok_and(|o| is_file_window(&o) && so(&o)))
 }
 
 /// Locks when the time away is up. A trip the app started itself gets its five minutes first.
@@ -206,13 +216,31 @@ pub fn opened_by_itself(w: &Window) {
 /// shows nothing of the vault. Not a lock. Only where a window fills the screen: with windows side by
 /// side you may be reading a code in one and typing it in the other. (A menu opening is much shorter.)
 fn shield_later(w: &Window) {
+    shield_in_a_second(w, false);
+}
+
+/// `file`: a second ago VaultCtrl's own file window was in front.
+fn shield_in_a_second(w: &Window, file: bool) {
     unshield_timer();
     if !w.widget().is_maximized() {
         return;
     }
-    let id = glib::timeout_add_local_once(std::time::Duration::from_secs(1), || {
+    let id = glib::timeout_add_local_once(std::time::Duration::from_secs(1), move || {
         SHIELD.with(|s| s.borrow_mut().take());
         let Some(w) = Window::current() else { return };
+        // (Our own file window is in front: you haven't left.)
+        if file_window(|o| o.is_active()) {
+            return shield_in_a_second(&w, true);
+        }
+        // (Now it isn't, and neither is the app: something else came over the file window. That is leaving.)
+        if let (true, true, false, Some(ms)) = (file, w.unlocked(), any_window_active(), timeout_ms()) {
+            away::here();
+            away::left();
+            if let Some(id) = TIMER.with(|t| t.borrow_mut().take()) {
+                id.remove();
+            }
+            arm(ms.max(400) + 50);
+        }
         if w.unlocked() && !any_window_active() && !cover::shown(w.widget()) {
             cover::show(w.widget(), &message_view("system-lock-screen-symbolic", "VaultCtrl", None));
         }
@@ -290,6 +318,10 @@ fn unlocked(w: &Window, with_secret: bool) {
     away::here();
     crate::ui::quick::on_unlock();
     w.show_vault();
+    // (A file window from before the lock is back in front: again a trip of its own, five minutes at most.)
+    if file_window(|o| o.is_visible()) {
+        expect_return();
+    }
 }
 
 /// Just logged in with the master password: open the vault and sync it.

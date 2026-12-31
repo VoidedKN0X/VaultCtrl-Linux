@@ -38,6 +38,8 @@ pub struct Inner {
     pub sync_error: RefCell<Option<String>>,
     /// Weak: each screen keeps its own listener (release::tie), so a closed screen goes with it.
     listeners: RefCell<Vec<std::rc::Weak<Listener>>>,
+    /// Messages that came while the vault was locked, shown once it's unlocked.
+    told: RefCell<Vec<String>>,
 }
 
 thread_local! {
@@ -75,7 +77,7 @@ impl Window {
             vault: RefCell::new(Rc::new(Vault::default())),
             syncing: Cell::new(false),
             sync_error: RefCell::new(None),
-            listeners: RefCell::new(vec![]),
+            told: RefCell::default(), listeners: RefCell::new(vec![]),
         }));
         this.0.win.connect_is_active_notify(|_| crate::ui::lock::activity_changed());
         // Typing in a question goes on when the window gets lower or is turned (calm.rs).
@@ -132,6 +134,25 @@ impl Window {
             }
             toast
         });
+    }
+
+    /// A message that isn't lost behind the lock: it shows now, or once the vault is unlocked.
+    pub fn tell(&self, text: &str) {
+        if self.unlocked() {
+            self.toast(text);
+        } else {
+            self.0.told.borrow_mut().push(text.to_string());
+        }
+    }
+
+    /// Whether the vault locked since [at] (`lock::locks()` when a file window opened): then what was chosen
+    /// isn't used, and the page says so.
+    pub fn locked_since(&self, at: u32) -> bool {
+        let locked = crate::ui::lock::locks() != at;
+        if locked {
+            self.tell(crate::i18n::t("VaultCtrl locked while you were choosing, so nothing was done. Choose again."));
+        }
+        locked
     }
 
     /// Calls `f` on every change until it returns false (its widget is gone).
@@ -235,6 +256,11 @@ impl Window {
     pub fn replace(&self, pages: &[adw::NavigationPage]) {
         self.swap(pages);
         crate::ui::cover::hide(&self.0.win);
+        if self.unlocked() {
+            for m in self.0.told.take() {
+                self.toast(&m);
+            }
+        }
     }
 
     fn swap(&self, pages: &[adw::NavigationPage]) {

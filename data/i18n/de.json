@@ -45,6 +45,7 @@
 "Attachment added": "Anhang hinzugefügt",
 "Attachment deleted": "Anhang gelöscht",
 "Attachment saved": "Anhang gespeichert",
+"VaultCtrl locked while you were choosing, so nothing was done. Choose again.": "VaultCtrl wurde gesperrt, während du ausgewählt hast, daher ist nichts passiert. Wähle noch einmal.",
 "Attachments": "Anhänge",
 "Attachments can be at most 100 MB": "Anhänge dürfen höchstens 100 MB groß sein",
 "Authenticator app": "Authenticator-App",

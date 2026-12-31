@@ -45,6 +45,7 @@
 "Attachment added": "Bijlage toegevoegd",
 "Attachment deleted": "Bijlage verwijderd",
 "Attachment saved": "Bijlage opgeslagen",
+"VaultCtrl locked while you were choosing, so nothing was done. Choose again.": "VaultCtrl ging op slot terwijl je aan het kiezen was, dus er is niets gedaan. Kies opnieuw.",
 "Attachments": "Bijlagen",
 "Attachments can be at most 100 MB": "Bijlagen mogen maximaal 100 MB zijn",
 "Authenticator app": "Authenticator-app",

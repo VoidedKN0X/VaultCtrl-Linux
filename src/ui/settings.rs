@@ -311,8 +311,9 @@ fn backup_group(w: &Window) -> adw::PreferencesGroup {
         d.save(Some(w2.widget()), gio::Cancellable::NONE, move |r| {
             let Some(path) = r.ok().and_then(|f| f.path()) else { return };
             match crate::data::save_as::write(&path, prefs::export().as_bytes()) {
-                Ok(()) => w3.toast(t("Settings saved")),
-                Err(e) => w3.toast(&crate::plain::cause(&e.to_string())),
+                // (Only settings: also written when the vault locked meanwhile.)
+                Ok(()) => w3.tell(t("Settings saved")),
+                Err(e) => w3.tell(&crate::plain::cause(&e.to_string())),
             }
         });
     }));

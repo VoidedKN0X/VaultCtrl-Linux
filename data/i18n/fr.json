@@ -45,6 +45,7 @@
 "Attachment added": "Pièce jointe ajoutée",
 "Attachment deleted": "Pièce jointe supprimée",
 "Attachment saved": "Pièce jointe enregistrée",
+"VaultCtrl locked while you were choosing, so nothing was done. Choose again.": "VaultCtrl s'est verrouillé pendant que vous choisissiez, donc rien n'a été fait. Choisissez à nouveau.",
 "Attachments": "Pièces jointes",
 "Attachments can be at most 100 MB": "Les pièces jointes ne peuvent dépasser 100 Mo",
 "Authenticator app": "Application d'authentification",
