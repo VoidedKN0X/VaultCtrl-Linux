@@ -90,6 +90,14 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.0.28" date="2026-12-31">
+      <description>
+        <p>When the vault locked while you were choosing a file for an attachment, a Send or a backup, the choice was dropped without a word. After unlocking, VaultCtrl now says that nothing was done and asks you to choose again. Settings you were saving are still saved.</p>
+        <p>The time until the vault locks also counts while a file window is open.</p>
+        <p>VaultCtrl could, rarely, close by itself while a window to save a file closed.</p>
+      </description>
+      <url type="details">https://github.com/VoidedKN0X/VaultCtrl-Linux/releases/tag/v1.0.28</url>
+    </release>
     <release version="1.0.27" date="2026-12-31">
       <description>
         <p>Editing a Send twice without leaving its page put the values from before the first edit back. The editor now also shows the expiration date a Send has.</p>

@@ -4,6 +4,16 @@ What changed in each release of VaultCtrl for Linux, newest first. Every release
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.VaultCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.28 (2026-12-31)
+
+**Fixed: choosing a file while the vault locks.** When the vault locked while you were choosing a file for an attachment, a Send or a backup, the choice was dropped without a word. After unlocking, VaultCtrl now says that nothing was done and asks you to choose again. Settings you were saving are still saved.
+
+**Security.** The time until the vault locks also counts while a file window is open.
+
+**Fixed: a rare crash.** VaultCtrl could, rarely, close by itself while a window to save a file closed.
+
+Checked on a PC with the phone's system, a stand-in server and a made-up account: the settings saved, and a file chosen for an attachment and for a Send, each with the vault locking in between; the time until it locks; every page in German and French on a screen of 360 points; the pages at rest. On a Fairphone 6: updated from the last version with a PIN, a wrong and the right PIN, five starts. Not tried: a file window on the phone itself, a real server.
+
 ## v1.0.27 (2026-12-31)
 
 **Fixed: Send.** Editing a Send twice without leaving its page put the values from before the first edit back. The editor now also shows the expiration date a Send has.
