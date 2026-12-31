@@ -153,9 +153,72 @@ pub fn open(w: &Window, id: &str) {
     let Some(s) = w.vault().sends.iter().find(|x| x.id == id).cloned() else { return };
     let (sw, col) = page_column();
     col.set_spacing(4);
+    build(w, &s, &col);
+    // (What it is now, not what it was when the page opened: a second edit put the values of before back.)
+    let now = {
+        let (w, id) = (w.clone(), s.id.clone());
+        move || w.vault().sends.iter().find(|x| x.id == id).cloned()
+    };
+    let edit = square("document-edit-symbolic", t("Edit"));
+    {
+        let (w, now) = (w.clone(), now.clone());
+        edit.connect_clicked(move |_| {
+            if let Some(s) = now() {
+                editor(&w, s);
+            }
+        });
+    }
+    let more = square("view-more-symbolic", t("More"));
+    {
+        let w = w.clone();
+        more.connect_clicked(move |b| {
+            let Some(s) = now() else { return };
+            let mut items = vec![];
+            if s.has_password {
+                let (w2, s2) = (w.clone(), s.clone());
+                items.push(Some(item("changes-prevent-symbolic", t("Remove password"), move || {
+                    let Some(ses) = w2.session() else { return };
+                    let s3 = s2.clone();
+                    run(&w2, n_("Password removed"), false, async move { ses.save_send(&s3, None, None, &Default::default()).await.map(|_| ()) });
+                })));
+            }
+            let (w2, id) = (w.clone(), s.id.clone());
+            items.push(Some(danger_item("user-trash-symbolic", t("Delete"), move || {
+                let (w3, id2) = (w2.clone(), id.clone());
+                confirm(w2.widget(), t("Delete this Send?"), Some(t("The link stops working.")), t("Delete"), true, move || {
+                    let Some(ses) = w3.session() else { return };
+                    let id3 = id2.clone();
+                    run(&w3, n_("Send deleted"), true, async move { ses.delete_send(&id3).await });
+                });
+            })));
+            popup_menu(b, items);
+        });
+    }
+    let page = sub_page(t("Send"), "send", &sw, &[edit.upcast_ref(), more.upcast_ref()]);
+    let (weak, w2, id) = (col.downgrade(), w.clone(), s.id.clone());
+    w.subscribe(&col, move |c| {
+        let Some(col) = weak.upgrade() else { return false };
+        if *c != Changed::Vault {
+            return true;
+        }
+        if let Some(s) = w2.vault().sends.iter().find(|x| x.id == id) {
+            clear(&col);
+            build(&w2, s, &col);
+        } else if col.root().is_some() && w2.unlocked() {
+            if w2.nav().visible_page().and_then(|p| p.tag()).as_deref() == Some("send") {
+                w2.pop();
+            }
+            return false;
+        }
+        true
+    });
+    w.push(&page);
+}
+
+fn build(w: &Window, s: &Send, col: &gtk::Box) {
     col.append(&label(&s.name, &["title-2"]));
     let chips = hbox(6);
-    for (st, warn) in status(&s) {
+    for (st, warn) in status(s) {
         let l = gtk::Label::builder().label(st).css_classes(["ctrl-chip"]).build();
         if warn {
             l.add_css_class("warn");
@@ -163,7 +226,7 @@ pub fn open(w: &Window, id: &str) {
         chips.append(&l);
     }
     col.append(&chips);
-    let lk = link(w, &s);
+    let lk = link(w, s);
     let lb = list();
     let lr = adw::ActionRow::builder().title(t("Link")).subtitle(glib_escape(&lk)).subtitle_selectable(true).build();
     lr.add_css_class("property");
@@ -196,49 +259,6 @@ pub fn open(w: &Window, id: &str) {
     }
     col.append(&section(t("Details"), &[]));
     col.append(&det);
-    let edit = square("document-edit-symbolic", t("Edit"));
-    {
-        let (w, s) = (w.clone(), s.clone());
-        edit.connect_clicked(move |_| editor(&w, s.clone()));
-    }
-    let more = square("view-more-symbolic", t("More"));
-    {
-        let (w, s) = (w.clone(), s.clone());
-        more.connect_clicked(move |b| {
-            let mut items = vec![];
-            if s.has_password {
-                let (w2, s2) = (w.clone(), s.clone());
-                items.push(Some(item("changes-prevent-symbolic", t("Remove password"), move || {
-                    let Some(ses) = w2.session() else { return };
-                    let s3 = s2.clone();
-                    run(&w2, n_("Password removed"), false, async move { ses.save_send(&s3, None, None, &Default::default()).await.map(|_| ()) });
-                })));
-            }
-            let (w2, id) = (w.clone(), s.id.clone());
-            items.push(Some(danger_item("user-trash-symbolic", t("Delete"), move || {
-                let (w3, id2) = (w2.clone(), id.clone());
-                confirm(w2.widget(), t("Delete this Send?"), Some(t("The link stops working.")), t("Delete"), true, move || {
-                    let Some(ses) = w3.session() else { return };
-                    let id3 = id2.clone();
-                    run(&w3, n_("Send deleted"), true, async move { ses.delete_send(&id3).await });
-                });
-            })));
-            popup_menu(b, items);
-        });
-    }
-    let page = sub_page(t("Send"), "send", &sw, &[edit.upcast_ref(), more.upcast_ref()]);
-    let (weak, w2, id) = (col.downgrade(), w.clone(), s.id.clone());
-    w.subscribe(&col, move |c| {
-        let Some(col) = weak.upgrade() else { return false };
-        if *c == Changed::Vault && col.root().is_some() && !w2.vault().sends.iter().any(|x| x.id == id) && w2.unlocked() {
-            if w2.nav().visible_page().and_then(|p| p.tag()).as_deref() == Some("send") {
-                w2.pop();
-            }
-            return false;
-        }
-        true
-    });
-    w.push(&page);
 }
 
 const DAYS: [(i64, &str); 7] = [(3600, n_("1 hour")), (86400, n_("1 day")), (2 * 86400, n_("2 days")), (3 * 86400, n_("3 days")), (7 * 86400, n_("7 days")), (14 * 86400, n_("14 days")), (30 * 86400, n_("30 days"))];
@@ -326,13 +346,16 @@ fn editor(w: &Window, s: Send) {
             st.borrow_mut().deletion = iso(now() + k.parse::<i64>().unwrap_or(604800));
         }));
     }
-    let mut exp_opts: Vec<(String, String)> = vec![("0".into(), t("Never").into())];
+    // (The date it has now is a choice too: its row said nothing.)
+    let had = st.borrow().expiration.clone().filter(|_| !is_new);
+    let mut exp_opts: Vec<(String, String)> = had.iter().map(|d| ("keep".into(), if large_text() { date(d) } else { date(d).replace(' ', "\u{a0}").replace(",\u{a0}", ", ") })).collect();
+    exp_opts.push(("0".into(), t("Never").into()));
     exp_opts.extend(DAYS.iter().map(|(s, l)| (s.to_string(), t(l).to_string())));
     {
         let st = st.clone();
-        ol.append(&choice_row(w.widget(), t("Expiration date"), Some("alarm-symbolic"), exp_opts, if st.borrow().expiration.is_some() && !is_new { "keep" } else { "0" }, move |k| {
+        ol.append(&choice_row(w.widget(), t("Expiration date"), Some("alarm-symbolic"), exp_opts, if had.is_some() { "keep" } else { "0" }, move |k| {
             let secs = k.parse::<i64>().unwrap_or(0);
-            st.borrow_mut().expiration = if secs > 0 { Some(iso(now() + secs)) } else { None };
+            st.borrow_mut().expiration = if k == "keep" { had.clone() } else if secs > 0 { Some(iso(now() + secs)) } else { None };
         }));
     }
     let max = adw::SpinRow::with_range(0.0, 1000.0, 1.0);

@@ -606,3 +606,134 @@ fn an_account_from_before_the_mark_opens() {
     // Nothing else in the file has changed since.
     assert_eq!(serde_json::to_string(&a).unwrap().replace(r#","refused":false"#, ""), old);
 }
+
+/// Locking takes the keys away from what starts later, not from what is being saved: that keeps its own hold on them.
+#[tokio::test(flavor = "multi_thread")]
+async fn locking_while_saving_never_spoils_what_is_saved() {
+    let (sv, s) = start(&[]);
+    let s = Arc::new(s);
+    let key = s.user_key().unwrap();
+    let (mut saved, mut refused) = (0, 0);
+    for n in 0..200u64 {
+        s.set_user_key(key.clone());
+        let s2 = s.clone();
+        let save = tokio::spawn(async move { s2.save_item(&note(&format!("n{n}"), &"text ".repeat(2000)), &[], &Draft::default()).await.map(|_| ()) });
+        let s3 = s.clone();
+        let lock = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_micros(n * 7));
+            s3.lock();
+        });
+        let r = save.await.unwrap();
+        lock.join().unwrap();
+        if r.is_ok() { saved += 1 } else { refused += 1 }
+        assert!(!s.unlocked());
+    }
+    let there = sv.list("ciphers");
+    assert!(there.len() >= saved && saved + refused == 200);
+    for c in there {
+        assert!(crypto::dec(c["name"].as_str().unwrap(), &key).unwrap().starts_with('n'));
+        assert_eq!(crypto::dec(c["notes"].as_str().unwrap(), &key).unwrap().len(), 10000);
+    }
+}
+
+/// A sync that ends while the vault locks doesn't bring the keys back.
+#[test]
+fn a_sync_never_opens_a_locked_vault() {
+    let disk = Arc::new(Disk::default());
+    let s = Arc::new(owner(&disk, "one", 1));
+    let v = vault_with(&s, &[("a", "2026-12-01T00:00:00Z")]);
+    let key = s.user_key().unwrap();
+    for n in 0..3000u64 {
+        s.set_user_key(key.clone());
+        let (s2, v2) = (s.clone(), v.clone());
+        let sync = std::thread::spawn(move || s2.apply_sync(v2));
+        std::thread::sleep(std::time::Duration::from_micros(n % 100));
+        s.lock();
+        sync.join().unwrap().unwrap();
+        assert!(!s.unlocked(), "open again after sync {n}");
+    }
+}
+
+/// The account got another key on another device: the old one is dropped, for nobody could open what it would save now.
+/// Only a whole private key that this key doesn't fit says so.
+#[test]
+fn another_account_key_locks_and_a_bad_answer_does_not() {
+    let (old, new) = (SymKey::from_bytes(&[1; 64]).unwrap(), SymKey::from_bytes(&[2; 64]).unwrap());
+    let with = |s: &Session, pk: Value| {
+        let mut v = vault_with(s, &[("a", "2026-12-01T00:00:00Z")]);
+        v["profile"]["privateKey"] = pk;
+        v
+    };
+    let start = || {
+        let disk = Arc::new(Disk::default());
+        let s = owner(&disk, "one", 1);
+        s.apply_sync(with(&s, json!(crypto::enc("private", &old)))).unwrap();
+        (disk, s)
+    };
+    // The same key, wrapped anew; none; and what can't be read.
+    let whole = crypto::enc("private", &new);
+    for pk in [json!(crypto::enc("private", &old)), Value::Null, json!(""), json!("garbage"), json!("2.a|b|c"), json!(&whole[..whole.len() - 9]), json!(7), json!("4.AAAA")] {
+        let (_disk, s) = start();
+        s.apply_sync(with(&s, pk.clone())).unwrap();
+        assert!(s.unlocked() && !s.take_key_changed(), "{pk}");
+        assert_eq!(s.vault().unwrap().items[0].name, "a");
+    }
+    let (disk, s) = start();
+    let v = with(&s, json!(whole));
+    assert!(s.apply_sync(v.clone()).unwrap_err().is::<api::KeyChanged>());
+    assert!(!s.unlocked() && s.take_key_changed() && !s.take_key_changed());
+    // What the server sent is kept, and the PIN's or the fingerprint's old key opens nothing.
+    assert_eq!(*disk.cache.lock().unwrap(), v);
+    assert!(s.unlock_with_key(old.clone()).unwrap_err().is::<api::KeyChanged>());
+    assert!(!s.unlocked());
+    // The new one does, and the same answer again changes nothing.
+    s.unlock_with_key(new).unwrap();
+    s.apply_sync(v).unwrap();
+    assert!(s.unlocked() && !s.take_key_changed());
+}
+
+/// Two syncs, and a save between them: once one of them found another account key, nothing goes out under the old one.
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_is_saved_under_a_key_that_was_replaced() {
+    let (sv, s) = start(&[]);
+    let old = s.user_key().unwrap();
+    let new = SymKey::generate();
+    let answer = |pk: &SymKey| {
+        let mut v = sv.vault.lock().unwrap().clone();
+        v["profile"]["privateKey"] = json!(crypto::enc("private", pk));
+        v
+    };
+    s.apply_sync(answer(&old)).unwrap();
+    let (keys, since) = s.keys_since().unwrap();
+    assert!(s.same_key(since).is_ok());
+    // An ordinary sync and an ordinary lock don't stop what is being saved.
+    s.apply_sync(answer(&old)).unwrap();
+    s.lock();
+    assert!(s.same_key(since).is_ok());
+    s.set_user_key(old.clone());
+    assert!(s.apply_sync(answer(&new)).unwrap_err().is::<api::KeyChanged>());
+    assert!(s.same_key(since).unwrap_err().is::<api::KeyChanged>());
+    drop(keys);
+    // The whole way: saves of every kind while the answer with the new key comes in.
+    *sv.vault.lock().unwrap() = answer(&old);
+    let s = Arc::new(s);
+    for n in 0..60u64 {
+        s.set_user_key(old.clone());
+        s.apply_sync(answer(&old)).ok();
+        s.set_user_key(old.clone());
+        let v = answer(&new);
+        let (s2, s3, s4) = (s.clone(), s.clone(), s.clone());
+        let a = tokio::spawn(async move { s2.save_item(&note(&format!("n{n}"), &"text ".repeat(4000)), &[], &Draft::default()).await.map(|_| ()) });
+        let b = tokio::spawn(async move { s4.save_folder(None, &format!("f{n}")).await });
+        let found = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_micros(n * 20));
+            s3.apply_sync(v).ok();
+        });
+        let _ = (a.await.unwrap(), b.await.unwrap());
+        found.join().unwrap();
+        // Found: from here on nothing arrives any more.
+        let there = sv.list("ciphers").len();
+        assert!(s.save_item(&note("late", ""), &[], &Draft::default()).await.is_err());
+        assert_eq!(sv.list("ciphers").len(), there);
+    }
+}

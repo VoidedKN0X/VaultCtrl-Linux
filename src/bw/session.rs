@@ -9,6 +9,7 @@
 //! app seals all three again with a key from the keyring before writing them.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use anyhow::{Context, anyhow, bail};
@@ -152,6 +153,9 @@ pub struct Session {
     store: Arc<dyn Store>,
     /// New folders have no page of their own: one draft for all, told apart by the folder's name.
     folders: Draft,
+    key_changed: AtomicBool,
+    /// How often the account's key changed: what was encrypted before that isn't sent any more ([Self::same_key]).
+    changes: AtomicU32,
 }
 
 /// What one editor page is making. When a save got no answer, it keeps the encrypted names that were sent,
@@ -195,6 +199,12 @@ fn by_id(raw: &Value, list: &str, id: &str) -> Option<Value> {
     entry(raw, list, |c| field_str(c, "id").as_deref() == Some(id))
 }
 
+/// `private` was encrypted with another key than `user`: only when it is whole and its seal doesn't fit. An answer that
+/// can't be read says nothing, and must not lock anybody out.
+fn another_key(private: &str, user: &SymKey) -> bool {
+    EncString::parse(private).is_ok_and(|e| matches!(e.decrypt_bytes(user), Err(crypto::CryptoError::Mac)))
+}
+
 fn decrypt_org_keys(raw: &Value, user: &SymKey, private_key: Option<&str>) -> HashMap<String, SymKey> {
     let mut orgs = HashMap::new();
     let Some(pk) = private_key.and_then(|p| crypto::dec_bytes(p, user).ok()).and_then(|der| crypto::private_key(&der).ok()) else { return orgs };
@@ -217,7 +227,7 @@ impl Session {
         api.set_tokens(tokens);
         let s2 = store.clone();
         api.on_tokens(move |t| s2.save_tokens(t));
-        Session { api, account: Mutex::new(account), keys: RwLock::new(None), raw: Mutex::new(cache), store, folders: Draft::default() }
+        Session { api, account: Mutex::new(account), keys: RwLock::new(None), raw: Mutex::new(cache), store, folders: Draft::default(), key_changed: AtomicBool::new(false), changes: AtomicU32::new(0) }
     }
 
     /// Finishes a password login: decrypts the user key with the master key and keeps the account.
@@ -240,7 +250,7 @@ impl Session {
         store.save_tokens(&ok.tokens);
         let s2 = store.clone();
         p.api.on_tokens(move |t| s2.save_tokens(t));
-        let s = Session { api: p.api.clone(), account: Mutex::new(account), keys: RwLock::new(Some(Arc::new(Keys { user, orgs: HashMap::new() }))), raw: Mutex::new(Value::Null), store, folders: Draft::default() };
+        let s = Session { api: p.api.clone(), account: Mutex::new(account), keys: RwLock::new(Some(Arc::new(Keys { user, orgs: HashMap::new() }))), raw: Mutex::new(Value::Null), store, folders: Draft::default(), key_changed: AtomicBool::new(false), changes: AtomicU32::new(0) };
         Ok(s)
     }
 
@@ -272,7 +282,7 @@ impl Session {
         store.save_tokens(&ok.tokens);
         let s2 = store.clone();
         api.on_tokens(move |t| s2.save_tokens(t));
-        let session = Session { api, account: Mutex::new(account), keys: RwLock::new(Some(Arc::new(Keys { user, orgs: HashMap::new() }))), raw: Mutex::new(Value::Null), store, folders: Draft::default() };
+        let session = Session { api, account: Mutex::new(account), keys: RwLock::new(Some(Arc::new(Keys { user, orgs: HashMap::new() }))), raw: Mutex::new(Value::Null), store, folders: Draft::default(), key_changed: AtomicBool::new(false), changes: AtomicU32::new(0) };
         session.apply_sync(sync)?;
         Ok(session)
     }
@@ -294,6 +304,22 @@ impl Session {
         if let Ok(mut k) = self.keys.write() {
             *k = None;
         }
+    }
+
+    /// The keys to save with, and what [Self::same_key] asks for (read together: both change under the one lock).
+    fn keys_since(&self) -> Option<(Arc<Keys>, u32)> {
+        let k = self.keys.read().ok()?;
+        k.clone().map(|k| (k, self.changes.load(Ordering::SeqCst)))
+    }
+
+    /// Right before sending what was encrypted with the keys of `since`: a sync may have found another account key meanwhile.
+    fn same_key(&self, since: u32) -> anyhow::Result<()> {
+        if self.changes.load(Ordering::SeqCst) == since { Ok(()) } else { Err(api::KeyChanged.into()) }
+    }
+
+    /// Whether a sync locked this session for a new account key ([api::KeyChanged]). Says so once.
+    pub fn take_key_changed(&self) -> bool {
+        self.key_changed.swap(false, Ordering::SeqCst)
     }
 
     /// The user key, for wrapping it with a PIN or the fingerprint key.
@@ -337,6 +363,9 @@ impl Session {
     pub fn unlock_with_key(&self, user: SymKey) -> anyhow::Result<()> {
         let a = self.account();
         if let Some(pk) = a.private_key.as_deref() {
+            if another_key(pk, &user) {
+                return Err(api::KeyChanged.into());
+            }
             crypto::dec_bytes(pk, &user).map_err(|_| anyhow!("this key no longer opens the vault: use the master password"))?;
         }
         self.set_user_key(user);
@@ -379,6 +408,7 @@ impl Session {
             return Err(api::Refused("the server's answer is another account's vault".into()).into());
         }
         self.keep_copy(&v)?;
+        let was = self.account().private_key;
         {
             let mut a = self.account.lock().map_err(|_| anyhow!("lock"))?;
             if let Some(e) = field_str(&profile, "email") {
@@ -404,8 +434,28 @@ impl Session {
         if let Ok(mut r) = self.raw.lock() {
             *r = v;
         }
-        if let Some(user) = self.user_key() {
-            self.set_user_key(user);
+        // (New organisations bring their keys. Locked meanwhile: nothing comes back.)
+        if let Some(had) = self.keys() {
+            let raw = self.raw.lock().map(|r| r.clone()).unwrap_or(Value::Null);
+            let pk = self.account().private_key;
+            let other = pk != was && pk.as_deref().is_some_and(|p| another_key(p, &had.user));
+            let orgs = decrypt_org_keys(&raw, &had.user, pk.as_deref());
+            if let Ok(mut k) = self.keys.write() {
+                if other {
+                    self.changes.fetch_add(1, Ordering::SeqCst);
+                }
+                if k.as_ref().is_some_and(|now| Arc::ptr_eq(now, &had)) {
+                    *k = (!other).then(|| Arc::new(Keys { user: had.user.clone(), orgs }));
+                }
+            }
+            // (What was saved with the key of before, nobody could open any more.)
+            if other {
+                self.key_changed.store(true, Ordering::SeqCst);
+                return Err(api::KeyChanged.into());
+            }
+        } else if self.account().private_key != was {
+            // (Locked, so nobody can tell which key it is: a save still under way doesn't go out.)
+            self.changes.fetch_add(1, Ordering::SeqCst);
         }
         Ok(())
     }
@@ -560,7 +610,7 @@ impl Session {
 
     /// Creates or updates an item. New organisation items need at least one collection.
     pub async fn save_item(&self, item: &Item, collections: &[String], draft: &Draft) -> anyhow::Result<Item> {
-        let keys = self.keys().ok_or_else(|| anyhow!("locked"))?;
+        let (keys, since) = self.keys_since().ok_or_else(|| anyhow!("locked"))?;
         let mut again: Item;
         let mut item = item;
         if item.id.is_empty() {
@@ -584,6 +634,7 @@ impl Session {
         if !uid.is_empty() {
             body["encryptedFor"] = json!(uid);
         }
+        self.same_key(since)?;
         let res = if item.id.is_empty() {
             if item.org_id.as_deref().is_some_and(|o| !o.is_empty()) {
                 if collections.is_empty() {
@@ -672,13 +723,14 @@ impl Session {
     // ------------------------------------------------------------------------------- folders
 
     pub async fn save_folder(&self, id: Option<&str>, name: &str) -> anyhow::Result<()> {
-        let keys = self.keys().ok_or_else(|| anyhow!("locked"))?;
+        let (keys, since) = self.keys_since().ok_or_else(|| anyhow!("locked"))?;
         let before = match id {
             Some(_) => None,
             None => self.made_before("folders", &self.folders, |c| field_str(c, "name").and_then(|n| crypto::dec(&n, &keys.user).ok()).as_deref() == Some(name.trim())).await?,
         };
         let enc_name = crypto::enc(name.trim(), &keys.user);
         let body = json!({ "name": enc_name });
+        self.same_key(since)?;
         let res = match (id, before) {
             (Some(id), _) => {
                 let r = answered(self.api.call(Method::PUT, &format!("/folders/{id}"), Some(body)).await, |v| field_str(v, "id").is_some());
@@ -737,13 +789,14 @@ impl Session {
 
     pub async fn upload_attachment(&self, item_id: &str, file_name: &str, data: Vec<u8>) -> anyhow::Result<()> {
         let raw = self.raw_item(item_id).ok_or_else(|| anyhow!("item not found"))?;
-        let keys = self.keys().ok_or_else(|| anyhow!("locked"))?;
+        let (keys, since) = self.keys_since().ok_or_else(|| anyhow!("locked"))?;
         let ik = model::item_key(&raw, &keys).map_err(|e| anyhow!("{e}"))?;
         let ak = SymKey::generate();
         let enc_key = EncString::encrypt(&ak.to_bytes(), &ik).to_string();
         let enc_name = crypto::enc(file_name, &ik);
         let ak2 = ak.clone();
         let body = tokio::task::spawn_blocking(move || crypto::encrypt_buffer(&data, &ak2)).await?;
+        self.same_key(since)?;
         let res = self.api.call(Method::POST, &format!("/ciphers/{item_id}/attachment/v2"), Some(json!({ "key": enc_key, "fileName": enc_name, "fileSize": body.len(), "adminRequest": false }))).await;
         // Without an answer there's no place to send the file to: an entry it did make is taken away again.
         let lost = res.as_ref().is_err_and(|e| e.is::<Unsure>());
@@ -797,7 +850,7 @@ impl Session {
     /// Creates or edits a Send. `file`: (name, contents) for a new file Send. `password`: Some("") keeps
     /// the existing one, Some(x) sets x, None removes it.
     pub async fn save_send(&self, s: &model::Send, file: Option<(String, Vec<u8>)>, password: Option<&str>, draft: &Draft) -> anyhow::Result<model::Send> {
-        let keys = self.keys().ok_or_else(|| anyhow!("locked"))?;
+        let (keys, since) = self.keys_since().ok_or_else(|| anyhow!("locked"))?;
         let secret: Vec<u8> = if s.secret.len() == 16 { s.secret.clone() } else { crypto::random_bytes::<16>().to_vec() };
         let key = SymKey::shareable(&secret, "send", Some("send"));
         let opt = |v: &str| if v.is_empty() { Value::Null } else { Value::String(crypto::enc(v, &key)) };
@@ -833,6 +886,7 @@ impl Session {
                     body["file"] = json!({ "fileName": enc_name });
                     body["fileLength"] = json!(enc.len());
                     let send_name = field_str(&body, "name").unwrap_or_default();
+                    self.same_key(since)?;
                     let r = answered(self.api.call(Method::POST, "/sends/file/v2", Some(body)).await, |v| field(v, "sendResponse").is_some_and(|x| field_str(x, "id").is_some()));
                     let lost = r.as_ref().is_err_and(|e| e.is::<Unsure>());
                     let r = self.sure(r, |raw| named(raw, "sends", &send_name)).await?;
@@ -861,7 +915,10 @@ impl Session {
                             (again.id, again.access_id, again.secret, again.has_password) = (old.id.clone(), old.access_id.clone(), old.secret.clone(), old.has_password);
                             return Box::pin(self.save_send(&again, None, password, draft)).await;
                         }
-                        None => self.create("sends", "/sends", body, &send_name, draft).await?,
+                        None => {
+                            self.same_key(since)?;
+                            self.create("sends", "/sends", body, &send_name, draft).await?
+                        }
                     }
                 }
             }
@@ -871,6 +928,7 @@ impl Session {
                 body["file"] = Value::Null;
             }
             let send_name = field_str(&body, "name").unwrap_or_default();
+            self.same_key(since)?;
             let r = answered(self.api.call(Method::PUT, &format!("/sends/{}", s.id), Some(body)).await, |v| field_str(v, "id").is_some());
             let r = self.sure(r, |raw| named(raw, "sends", &send_name)).await?;
             draft.forget();

@@ -172,6 +172,16 @@ impl std::fmt::Display for Refused {
 }
 impl std::error::Error for Refused {}
 
+/// The account got another encryption key elsewhere (the vault synced fine, and this session is locked now).
+#[derive(Debug)]
+pub struct KeyChanged;
+impl std::fmt::Display for KeyChanged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the encryption key of this account was changed on another device")
+    }
+}
+impl std::error::Error for KeyChanged {}
+
 /// What [e] says to you: the server's address may be wrong, or the server can't be reached.
 fn unreached(e: reqwest::Error) -> anyhow::Error {
     use std::error::Error;

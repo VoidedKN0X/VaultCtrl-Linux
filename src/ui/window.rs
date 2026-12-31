@@ -176,12 +176,25 @@ impl Window {
         let Some(s) = self.session() else { return };
         let r = rt::run(async move { tokio::task::spawn_blocking(move || s.vault()).await.map_err(anyhow::Error::from).and_then(|r| r) }).await;
         match r {
+            _ if self.key_changed() => {}
+            // (Locked or logged out while it was being read.)
+            _ if !self.unlocked() => {}
             Ok(v) => {
                 self.0.vault.replace(Rc::new(v));
                 self.changed(Changed::Vault);
             }
             Err(e) => self.toast(&crate::i18n::err(&e)),
         }
+    }
+
+    /// A sync found another account key: locks, and the lock page says why.
+    fn key_changed(&self) -> bool {
+        let changed = self.session().is_some_and(|s| s.take_key_changed());
+        if changed {
+            crate::data::store::key_changed();
+            self.lock();
+        }
+        changed
     }
 
     /// Syncs with the server, then refreshes; errors show as a toast (the offline copy stays).
@@ -196,6 +209,7 @@ impl Window {
             let r = rt::run(async move { s.sync().await }).await;
             w.0.syncing.set(false);
             match r {
+                _ if w.key_changed() => {}
                 Ok(()) => {
                     w.0.sync_error.replace(None);
                     w.refresh().await;

@@ -22,6 +22,7 @@ use crate::ui::cover;
 use crate::ui::widgets::*;
 use crate::ui::window::Window;
 use vaultcore::bw::model::Vault;
+use vaultcore::bw::api::KeyChanged;
 use vaultcore::bw::crypto::{self, SymKey};
 use vaultcore::bw::session::{self, Session};
 
@@ -139,6 +140,9 @@ pub fn ask_log_out(w: &Window) {
 
 /// Why only the master password opens the vault now.
 fn only_password_text(u: &store::Unlock) -> &'static str {
+    if store::is_key_changed() {
+        return t("The encryption key of this account was changed on another device. Unlock with your master password. After that you can set up a PIN or your fingerprint again.");
+    }
     if u.too_many() { t("Too many wrong tries. Unlock with your master password.") } else { t("Use your master password") }
 }
 
@@ -315,6 +319,7 @@ pub fn unlock_password(w: &Window, password: Zeroizing<String>, done: impl Fn(Op
                 done(None);
                 unlocked(&w, true);
             }
+            Ok(Ok(false)) if store::is_key_changed() => done(Some(t("Wrong master password. If it was changed together with the encryption key, use the new one, or log out and log in again.").into())),
             Ok(Ok(false)) => done(Some(t("Wrong master password").into())),
             _ => done(Some(t("Couldn't check the password. This doesn't count as a wrong try.").into())),
         }
@@ -365,6 +370,11 @@ pub fn unlock_pin(w: &Window, pin: Zeroizing<String>, done: impl Fn(Option<Strin
                 done(None);
                 unlocked(&w, true);
             }
+            // (The right PIN, for a key that isn't the account's any more.)
+            Ok(Err(e)) if e.is::<KeyChanged>() => {
+                store::key_changed();
+                w.lock();
+            }
             _ => {
                 let u = store::update_unlock(|u| u.pin_failures += 1);
                 let left = store::MAX_PIN_FAILURES.saturating_sub(u.pin_failures);
@@ -390,7 +400,14 @@ async fn unlock_fingerprint(w: &Window, at: u32) -> Result<(), String> {
         return Err(String::new());
     }
     let key = key.and_then(|b| SymKey::from_bytes(&b).ok()).ok_or_else(|| t("Fingerprint unlock isn't set up any more.").to_string())?;
-    s.unlock_with_key(key).map_err(|e| crate::i18n::err(&e))?;
+    if let Err(e) = s.unlock_with_key(key) {
+        if e.is::<KeyChanged>() {
+            store::key_changed();
+            w.lock();
+            return Err(String::new());
+        }
+        return Err(crate::i18n::err(&e));
+    }
     unlocked(w, false);
     Ok(())
 }

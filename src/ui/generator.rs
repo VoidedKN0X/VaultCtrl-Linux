@@ -181,7 +181,19 @@ fn options_drawer(holder: &gtk::Box, opts: &Rc<RefCell<Options>>, changed: &Rc<d
                 {
                     let (opts, changed) = (opts.clone(), changed.clone());
                     sep.connect_changed(move |e| {
-                        opts.borrow_mut().separator = e.text().chars().take(1).collect();
+                        // One character: another one typed, before or after it, takes its place (the field kept what isn't used).
+                        let text = e.text();
+                        if text.chars().count() > 1 {
+                            let old = opts.borrow().separator.clone();
+                            let new = text.chars().find(|c| !old.contains(*c)).map(String::from).unwrap_or(old);
+                            let e = e.clone();
+                            gtk::glib::idle_add_local_once(move || {
+                                e.set_text(&new);
+                                e.set_position(-1);
+                            });
+                            return;
+                        }
+                        opts.borrow_mut().separator = text.to_string();
                         changed();
                     });
                 }

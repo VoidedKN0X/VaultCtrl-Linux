@@ -1,4 +1,7 @@
 {
+"Wrong master password. If it was changed together with the encryption key, use the new one, or log out and log in again.": "Fout hoofdwachtwoord. Is het samen met de versleutelingssleutel gewijzigd, gebruik dan het nieuwe, of log uit en weer in.",
+"The encryption key of this account was changed on another device. Unlock with your master password. After that you can set up a PIN or your fingerprint again.": "De versleutelingssleutel van dit account is op een ander apparaat gewijzigd. Ontgrendel met je hoofdwachtwoord. Daarna kun je weer een pincode of je vingerafdruk instellen.",
+"the encryption key of this account was changed on another device": "de versleutelingssleutel van dit account is op een ander apparaat gewijzigd",
 "Waiting for the keyring": "Wachten op de sleutelbos",
 "VaultCtrl seals its files with a key kept in the phone's keyring, and it hasn't answered yet.": "VaultCtrl verzegelt zijn bestanden met een sleutel uit de sleutelbos van de telefoon, en die heeft nog niet geantwoord.",
 "(no name)": "(geen naam)",

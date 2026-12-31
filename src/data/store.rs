@@ -617,12 +617,37 @@ pub fn uncount_password() {
 /// The master password was right, wherever it was asked for.
 pub fn password_right() {
     INSTEAD_OF_LOGOUT.store(false, Ordering::SeqCst);
+    KEY_CHANGED.store(false, Ordering::SeqCst);
     let u = unlock_state();
     PASSWORDS.right();
     if u.password_failures > 0 || u.instead_of_logout {
         update_unlock(|u| (u.password_failures, u.instead_of_logout) = (0, false));
     }
 }
+
+/// The account got another key elsewhere: the PIN, the fingerprint and "Never" hold the old one, which opens nothing now.
+pub fn key_changed() {
+    KEY_CHANGED.store(true, Ordering::SeqCst);
+    only_password_next();
+    set_pin_protected(None, false, 0, String::new());
+    // (On a thread, as above: without what they closed, these keys open nothing.)
+    std::thread::spawn(|| {
+        keys::delete(keys::AUTO);
+        keys::delete(keys::BIOMETRIC);
+    });
+    update_unlock(|u| {
+        u.auto_wrapped.clear();
+        u.bio_wrapped.clear();
+        u.bio_fingers.clear();
+    });
+}
+
+/// Why the master password is asked for: [key_changed].
+pub fn is_key_changed() -> bool {
+    KEY_CHANGED.load(Ordering::SeqCst)
+}
+
+static KEY_CHANGED: AtomicBool = AtomicBool::new(false);
 
 /// Also when it can't be written.
 static INSTEAD_OF_LOGOUT: AtomicBool = AtomicBool::new(false);

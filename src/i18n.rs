@@ -89,6 +89,7 @@ pub const CORE_TEXTS: &[&str] = &[
     n_("the server says this vault is empty, and there is a saved copy already"),
     n_("the server says this vault is empty, and the offline copy can't be read now"),
     n_("the server says this vault is empty, and a copy couldn't be saved"),
+    n_("the encryption key of this account was changed on another device"),
     n_("the saved copy can't be opened now"),
     n_("the server's answer wasn't understood"),
     n_("no answer from the server, so it isn't sure whether this was done. Sync, then check"),

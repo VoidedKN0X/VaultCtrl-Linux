@@ -1,4 +1,7 @@
 {
+"Wrong master password. If it was changed together with the encryption key, use the new one, or log out and log in again.": "Mot de passe principal incorrect. S'il a été changé en même temps que la clé de chiffrement, utilisez le nouveau, ou déconnectez-vous puis reconnectez-vous.",
+"The encryption key of this account was changed on another device. Unlock with your master password. After that you can set up a PIN or your fingerprint again.": "La clé de chiffrement de ce compte a été changée sur un autre appareil. Déverrouillez avec votre mot de passe principal. Ensuite, vous pourrez de nouveau configurer un code PIN ou votre empreinte.",
+"the encryption key of this account was changed on another device": "La clé de chiffrement de ce compte a été changée sur un autre appareil",
 "Waiting for the keyring": "En attente du trousseau",
 "VaultCtrl seals its files with a key kept in the phone's keyring, and it hasn't answered yet.": "VaultCtrl scelle ses fichiers avec une clé du trousseau du téléphone, qui n'a pas encore répondu.",
 "the server says this vault is empty, and the offline copy can't be read now": "selon le serveur, ce coffre est vide, et la copie hors ligne ne peut pas être lue pour l'instant",
