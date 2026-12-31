@@ -456,6 +456,18 @@ pub fn choice_row_asked(parent: &impl IsA<gtk::Widget>, title: &str, icon: Optio
     r
 }
 
+/// GTK turns a number field that is empty or holds letters into its lowest value ("no limit" for a
+/// Send). Such a text, or a number out of range, leaves the value as it was.
+pub fn whole_or_as_it_was(r: &adw::SpinRow) {
+    r.connect_input(|r| {
+        let a = r.adjustment();
+        Some(Ok(whole(&r.text(), a.lower(), a.upper()).unwrap_or_else(|| r.value())))
+    });
+}
+
+fn whole(text: &str, min: f64, max: f64) -> Option<f64> {
+    text.trim().parse::<f64>().ok().filter(|v| (min..=max).contains(v) && v.fract() == 0.0)
+}
 
 pub fn label(text: &str, classes: &[&str]) -> gtk::Label {
     let l = gtk::Label::builder().label(text).xalign(0.0).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).build();
@@ -747,4 +759,19 @@ fn line_in_sight(v: &gtk::TextView, page: &gtk::ScrolledWindow) {
         return;
     };
     a.set_value(a.value() + by);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::whole;
+
+    #[test]
+    fn a_number_field_takes_whole_numbers_only() {
+        assert_eq!(whole("5", 0.0, 10.0), Some(5.0));
+        assert_eq!(whole(" 0 ", 0.0, 10.0), Some(0.0));
+        for bad in ["", " ", "abc", "2.5", "2,5", "-1", "11", "1e9", "NaN", "inf", "3 x"] {
+            assert_eq!(whole(bad, 0.0, 10.0), None, "{bad}");
+        }
+        assert_eq!(whole("4", 5.0, 128.0), None);
+    }
 }

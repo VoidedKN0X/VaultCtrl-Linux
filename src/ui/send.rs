@@ -361,9 +361,11 @@ fn editor(w: &Window, s: Send) {
             st.borrow_mut().expiration = if k == "keep" { had.clone() } else if secs > 0 { Some(iso(now() + secs)) } else { None };
         }));
     }
-    let max = adw::SpinRow::with_range(0.0, 1000.0, 1.0);
+    // (As far as on Android, and never below the limit it has now.)
+    let max = adw::SpinRow::with_range(0.0, st.borrow().max_access.unwrap_or(0).max(999_999) as f64, 1.0);
     max.set_title(t("Maximum views"));
     max.set_subtitle(t("0: no limit"));
+    whole_or_as_it_was(&max);
     max.set_value(st.borrow().max_access.unwrap_or(0) as f64);
     {
         let st = st.clone();
@@ -399,6 +401,8 @@ fn editor(w: &Window, s: Send) {
         // This page's own: gone when it closes.
         let draft = std::sync::Arc::new(vaultcore::bw::session::Draft::default());
         save.connect_clicked(move |b| {
+            // (A number still being typed counts.)
+            max.update();
             let s = st.borrow().clone();
             if s.name.trim().is_empty() {
                 w.toast(t("Give it a name"));
