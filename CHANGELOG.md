@@ -4,6 +4,18 @@ What changed in each release of VaultCtrl for Linux, newest first. Every release
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.VaultCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.29 (2026-12-31)
+
+**The limit on views of a Send can no longer get lost.** When you changed a Send that may be opened a limited number of times, and the field "Maximum views" was empty for a moment, VaultCtrl took that for 0 and saved the Send without any limit, without saying so. All versions up to 1.0.28 did this. Now an empty field keeps the limit it had; only a 0 that you type means no limit. **If you changed a limited Send before, open it once and look at its limit.**
+
+The same goes for the numbers in the generator: an emptied length was set to the shortest one, 5 characters, and an emptied smallest number of digits or special characters to 0. They now stay as they were.
+
+The limit can be up to 999999 views, as on Android. Before, the field stopped at 1000 and showed a higher limit as 1000.
+
+**Settings saved for the first time are always kept.** Rarely, a file that was read at the very moment it was first saved counted as unreadable until the next start. That was found in a test, never seen in the app.
+
+Seen on a PC with the phone's system and a made-up server: a Send with a limit of 3 saved again untouched, emptied, with 5 and with 0, each time with what the server got, and the same steps with an older version, which lost the limit; the generator's numbers emptied; starting with the settings file damaged, empty and missing: the vault stayed locked and opened with its PIN. Every page in German and French on a screen of 360 points; at rest no processor time that could be measured in 30 seconds; 400 starts, half of them on one processor core and half of them with the vault locked. On a Fairphone 6: the update from 1.0.28 with a PIN, a wrong and the right PIN, five locked starts, and a limited Send emptied, set to 5 and set to 0. Not tried: a real Bitwarden or Vaultwarden server with this version.
+
 ## v1.0.28 (2026-12-31)
 
 **Fixed: choosing a file while the vault locks.** When the vault locked while you were choosing a file for an attachment, a Send or a backup, the choice was dropped without a word. After unlocking, VaultCtrl now says that nothing was done and asks you to choose again. Settings you were saving are still saved.
