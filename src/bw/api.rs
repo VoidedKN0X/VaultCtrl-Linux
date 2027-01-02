@@ -232,6 +232,8 @@ const SENT_ON: &str = "vaultctrl-sent-on:";
 
 fn client(changes: bool) -> reqwest::Client {
     reqwest::Client::builder()
+        // (No Referer: after a redirect it would give the full address here to the other server.)
+        .referer(false)
         .user_agent(concat!("VaultCtrl/", env!("CARGO_PKG_VERSION"), " (Linux)"))
         .timeout(std::time::Duration::from_secs(60))
         .connect_timeout(std::time::Duration::from_secs(15))

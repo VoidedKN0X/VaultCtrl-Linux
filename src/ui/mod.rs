@@ -4,6 +4,9 @@
 pub mod blurbar;
 pub mod calm;
 pub mod inview;
+#[allow(dead_code)] // (shared: not every app has a clock in it)
+pub mod number;
+pub mod passing;
 pub mod room;
 pub mod release;
 #[cfg(feature = "testhooks")]

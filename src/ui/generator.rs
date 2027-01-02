@@ -39,7 +39,7 @@ fn remember(v: &str) {
 fn spin_row(title: &str, min: f64, max: f64, value: u32, on: impl Fn(u32) + 'static) -> adw::SpinRow {
     let r = adw::SpinRow::with_range(min, max, 1.0);
     r.set_title(title);
-    whole_or_as_it_was(&r);
+    says_range(&r);
     r.set_value(value as f64);
     r.connect_value_notify(move |r| on(r.value() as u32));
     r

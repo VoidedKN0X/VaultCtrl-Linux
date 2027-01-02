@@ -365,7 +365,7 @@ fn editor(w: &Window, s: Send) {
     let max = adw::SpinRow::with_range(0.0, st.borrow().max_access.unwrap_or(0).max(999_999) as f64, 1.0);
     max.set_title(t("Maximum views"));
     max.set_subtitle(t("0: no limit"));
-    whole_or_as_it_was(&max);
+    let views = says_range(&max);
     max.set_value(st.borrow().max_access.unwrap_or(0) as f64);
     {
         let st = st.clone();
@@ -402,7 +402,8 @@ fn editor(w: &Window, s: Send) {
         let draft = std::sync::Arc::new(vaultcore::bw::session::Draft::default());
         save.connect_clicked(move |b| {
             // (A number still being typed counts.)
-            max.update();
+            let Some(n) = views.number() else { return views.correct() };
+            st.borrow_mut().max_access = Some(n as i64).filter(|v| *v > 0);
             let s = st.borrow().clone();
             if s.name.trim().is_empty() {
                 w.toast(t("Give it a name"));

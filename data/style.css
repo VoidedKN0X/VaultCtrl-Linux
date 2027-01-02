@@ -140,3 +140,4 @@ textview.notes-edit, textview.notes-edit > text { background: transparent; }
 /* Round ends for one line; with more lines a full half circle would cut off the corners of the text. */
 toast { border-radius: 26px; }
 toastoverlay.above-bar > toast { margin-bottom: 76px; }
+row.wrong { color: var(--error-color); box-shadow: inset 0 0 0 2px var(--error-color); }
