@@ -4,6 +4,18 @@ What changed in each release of VaultCtrl for Linux, newest first. Every release
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.VaultCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.30 (2027-01-02)
+
+**Fixed**
+
+- With the phone on its side and the keyboard open there is only a low strip left for the app. The field you type in now stays in sight there in more cases, also with very large text
+- Password generator and maximum views of a Send: a number that can't be is now marked, and the app says what it can be. Before, the old number was kept without a word
+- A number you typed is also saved when you close the page right after
+- A finger that goes up or down over a number field scrolls the page and leaves the number alone. A tap on the field opens the on-screen keyboard
+- A newer library for the connection with the phone's keyring, where the app keeps its keys
+
+Tested on a PC with the phone's system and a made-up server: locked and opened with a wrong and the right PIN and by keyboard, the password generator with right and wrong numbers; 400 starts with and without a PIN. On a Fairphone 6: the update from 1.0.29 with a PIN, the sign-in kept, a wrong and the right PIN, five starts while locked. Not tried: a real Bitwarden or Vaultwarden server.
+
 ## v1.0.29 (2026-12-31)
 
 **The limit on views of a Send can no longer get lost.** When you changed a Send that may be opened a limited number of times, and the field "Maximum views" was empty for a moment, VaultCtrl took that for 0 and saved the Send without any limit, without saying so. All versions up to 1.0.28 did this. Now an empty field keeps the limit it had; only a 0 that you type means no limit. **If you changed a limited Send before, open it once and look at its limit.**
